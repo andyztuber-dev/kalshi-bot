@@ -100,25 +100,13 @@ const LOOKBACKS: { key: BtcLookback; label: string }[] = [
 ]
 
 
-function ResearchProjection({ target, ticker, closeTime }: { target?: number; ticker?: string; closeTime?: string }) {
+function ResearchProjection({ ticker, closeTime }: { ticker?: string; closeTime?: string }) {
   const { data, isError } = useQuery({
     queryKey: ['btc-candles', '1m', '1d'],
     queryFn: () => fetchBtcCandles('1m', '1d'),
     refetchInterval: POLL_MS,
   })
-  const h = (data ?? []).filter(c => Number.isFinite(c.close) && c.close > 0).slice(-31)
-  const last = h[h.length-1]
-  const returns = h.slice(1).map((c,i)=>Math.log(c.close/h[i].close))
-  const mean = returns.reduce((a,b)=>a+b,0)/Math.max(1,returns.length)
-  const sigma = Math.sqrt(returns.reduce((a,b)=>a+(b-mean)**2,0)/Math.max(1,returns.length-1))
-  const valid = !isError && !!last && returns.length>=20 && sigma>0 && Date.now()/1000-last.time<120 && h.slice(1).every((c,i)=>c.time-h[i].time===60)
-  const spot = last?.close ?? 0
-  const band = Array.from({length:16},(_,i)=>({lo:spot*Math.exp(-1.645*sigma*Math.sqrt(i)-sigma*sigma*i/2),hi:spot*Math.exp(1.645*sigma*Math.sqrt(i)-sigma*sigma*i/2)}))
-  const values = [...h.map(c=>c.close),...(valid?band.flatMap(b=>[b.lo,b.hi]):[]),...(target && Number.isFinite(target)?[target]:[])]
-  const low=Math.min(...values), high=Math.max(...values)
-  const y=(p:number)=>170-150*(p-low)/Math.max(high-low,1)
   return <section className="shrink-0 p-4 border-b border-neutral-800 bg-neutral-950 space-y-3">
-    <div className="text-xs text-neutral-400">PRÓXIMOS 15 MINUTOS · SIMULACIÓN</div>
             {(() => {
       const candles = (data ?? []).filter(c =>
         c.time + 60 <= Date.now()/1000 &&
@@ -243,6 +231,25 @@ const key = 'btc-research-v3-' + ticker
         </div>
       </div>
     })()}
+  </section>
+}
+
+function HybridChart({target}: {target?: number}) {
+  const {data,isError}=useQuery({queryKey:['btc-candles','1m','1d'],queryFn:()=>fetchBtcCandles('1m','1d'),refetchInterval:POLL_MS})
+  const h = (data ?? []).filter(c => Number.isFinite(c.close) && c.close > 0).slice(-31)
+  const last = h[h.length-1]
+  const returns = h.slice(1).map((c,i)=>Math.log(c.close/h[i].close))
+  const mean = returns.reduce((a,b)=>a+b,0)/Math.max(1,returns.length)
+  const sigma = Math.sqrt(returns.reduce((a,b)=>a+(b-mean)**2,0)/Math.max(1,returns.length-1))
+  const valid = !isError && !!last && returns.length>=20 && sigma>0 && Date.now()/1000-last.time<120 && h.slice(1).every((c,i)=>c.time-h[i].time===60)
+  const spot = last?.close ?? 0
+  const band = Array.from({length:16},(_,i)=>({lo:spot*Math.exp(-1.645*sigma*Math.sqrt(i)-sigma*sigma*i/2),hi:spot*Math.exp(1.645*sigma*Math.sqrt(i)-sigma*sigma*i/2)}))
+  const values = [...h.map(c=>c.close),...(valid?band.flatMap(b=>[b.lo,b.hi]):[]),...(target && Number.isFinite(target)?[target]:[])]
+  const low=Math.min(...values), high=Math.max(...values)
+  const y=(p:number)=>170-150*(p-low)/Math.max(high-low,1)
+
+  return <div className="mt-3">
+    <div className="text-xs text-neutral-400">Historial BTC y banda de volatilidad independiente del modelo híbrido</div>
     {h.length>1 && <svg viewBox="0 0 410 205" className="w-full max-h-80" role="img" aria-label="Historial BTC y escenarios estadísticos">
       {[20,70,120,170].map(v=><line key={v} x1="0" x2="350" y1={v} y2={v} stroke="#30343b" strokeDasharray="3 4"/>)}
       {valid && <polygon points={[...band.map((b,i)=>[200+i*10,y(b.hi)].join(',')),...band.map((b,i)=>[200+i*10,y(b.lo)].join(',')).reverse()].join(' ')} fill="#34d399" opacity=".15"/>}
@@ -253,7 +260,20 @@ const key = 'btc-research-v3-' + ticker
       <g fill="#aaa" fontSize="10"><text x="0" y="198">Historial</text><text x="185" y="198">Ahora</text><text x="320" y="198">+15m</text>{[low,(low+high)/2,high].map((p,i)=><text key={i} x="354" y={y(p)+3}>{p.toFixed(0)}</text>)}</g>
     </svg>}
     <p className="text-xs text-neutral-400">{valid?'Banda teórica del 90% bajo volatilidad constante; cobertura no comprobada.':'Sin estimación: datos insuficientes o desactualizados.'} Amarillo: objetivo Kalshi.</p>
-  </section>
+
+  </div>
+}
+
+function HybridHistory() {
+  const {data,isError}=useQuery({queryKey:['hybrid-history'],queryFn:async()=>{const r=await fetch('/api/btc/hybrid-history');if(!r.ok)throw new Error('History unavailable');return r.json() as Promise<{total:number;correct:number;incorrect:number;pending:number;history:{ticker:string;due:number;outcome:string;final_price:number|null;response:{reference_price:number;prediction:{up:number;down:number}}}[]}>},refetchInterval:60000})
+  if(isError||!data)return <div className="text-xs text-neutral-400">Historial: {isError?'no disponible':'cargando...'}</div>
+  const settled=data.correct+data.incorrect
+  return <div className="mt-3 text-sm space-y-2">
+    <div className="font-bold">Resultados registrados · Coinbase 15 min</div>
+    <div>Total: {data.total} · Aciertos: {data.correct} · Errores: {data.incorrect} · Pendientes: {data.pending}</div>
+    <div>Precisión en vivo: {settled?(100*data.correct/settled).toFixed(2)+'%':'Sin resultados'}</div>
+    <div className="max-h-64 overflow-auto">{data.history.map(r=><div key={r.ticker} className="border-t border-neutral-800 py-2 text-xs">{new Date(r.due*1000).toLocaleString()} · {r.response.prediction.up>=50?'Alcista':'Bajista'} · {usd(r.response.reference_price)} → {usd(r.final_price)} · {r.outcome==='correct'?'Acierto':r.outcome==='incorrect'?'Error':'Pendiente'}</div>)}</div>
+  </div>
 }
 
 export function BtcMarketView() {
@@ -345,11 +365,12 @@ export function BtcMarketView() {
               'Esperando resultado del modelo...'}
           </div>
         )}
+        <HybridChart target={marketData?.market?.floor_strike} />
+        <HybridHistory />
       </div>
 
 
       <ResearchProjection
-  target={marketData?.market?.floor_strike}
   ticker={marketData?.market?.ticker}
   closeTime={marketData?.market?.close_time}
 />
