@@ -119,30 +119,125 @@ function ResearchProjection({ target }: { target?: number }) {
   const y=(p:number)=>170-150*(p-low)/Math.max(high-low,1)
   return <section className="shrink-0 p-4 border-b border-neutral-800 bg-neutral-950 space-y-3">
     <div className="text-xs text-neutral-400">PRÓXIMOS 15 MINUTOS · SIMULACIÓN</div>
-        <div className="text-2xl font-bold text-yellow-400">ESTADÍSTICA HISTÓRICA · 15 MIN</div>
-    {(() => {
-      const candles = (data ?? []).filter(c => c.time + 60 <= Date.now()/1000 && Number.isFinite(c.close) && c.close > 0)
-      const moves: number[] = []
-      for (let i = 15; i < candles.length; i += 15) {
-        if (candles[i].time - candles[i-15].time === 900) {
-          moves.push(candles[i].close - candles[i-15].close)
-        }
+            {(() => {
+      const candles = (data ?? []).filter(c =>
+        c.time + 60 <= Date.now()/1000 &&
+        Number.isFinite(c.close) && c.close > 0
+      ).sort((a,b) => a.time-b.time)
+
+      const key = 'btc-research-15m-v2'
+      const now = Date.now()
+      const slot = Math.floor(now/900000)*900000
+      const end = slot + 900000
+      const prices = candles.map(c => c.close)
+
+      if (prices.length < 60 || isError ||
+          now/1000-candles[candles.length-1].time > 180) {
+        return <div className="text-yellow-400">
+          Esperando datos suficientes...
+        </div>
       }
-      const up = moves.filter(v => v > 0).length
-      const down = moves.filter(v => v < 0).length
-      const total = up + down
-      return <div className="grid grid-cols-2 gap-2">
-        <div className="p-3 rounded-xl bg-green-950/40 text-green-400">
-          ↑ Subidas históricas
-          <strong className="block text-3xl">{total >= 20 ? Math.round(100*up/total)+'%' : '—%'}</strong>
+
+      const ema = (period: number) => {
+        const k = 2/(period+1)
+        return prices.reduce((a,b) => b*k+a*(1-k))
+      }
+
+      const price = prices[prices.length-1]
+      const recent = prices.slice(-15)
+      const changes = recent.slice(1).map((p,i) =>
+        p-recent[i]
+      )
+      const gain = changes.reduce((s,v) =>
+        s+Math.max(v,0),0)
+      const loss = changes.reduce((s,v) =>
+        s+Math.max(-v,0),0)
+      const rsi = gain+loss > 0 ?
+        100*gain/(gain+loss) : 50
+
+      const momentum =
+        (price/prices[prices.length-16]-1)*100
+
+      const trend =
+        (ema(12)/ema(26)-1)*100
+
+      const volatility = changes.reduce((s,v) =>
+        s+Math.abs(v),0)/changes.length
+
+      const last15 = candles.slice(-15)
+      const volume = last15.reduce((s,c) =>
+        s+Math.max(0,c.volume),0)
+
+      const vwap = volume > 0 ?
+        last15.reduce((s,c) =>
+          s+c.close*Math.max(0,c.volume),0)/volume
+        : price
+
+      const scale = Math.max(
+        volatility/price*100,0.001
+      )
+
+      const score =
+        0.35*Math.tanh(momentum/(scale*5)) +
+        0.30*Math.tanh(trend/(scale*3)) +
+        0.20*(rsi-50)/50 +
+        0.15*Math.tanh(
+          (price/vwap-1)*100/scale
+        )
+
+      let result = {
+        slot,
+        end,
+        price,
+        score: Math.round(50+50*score)
+      }
+
+      let saved = false
+
+      try {
+        const previous = JSON.parse(
+          localStorage.getItem(key) || 'null'
+        )
+        if (previous && previous.slot === slot &&
+            Number.isFinite(previous.score)) {
+          result = previous
+        } else {
+          localStorage.setItem(
+            key,JSON.stringify(result)
+          )
+        }
+        saved = true
+      } catch {}
+
+      return <div className="space-y-3">
+        <div className="text-xl font-bold text-yellow-400">
+          MODELO EXPERIMENTAL · 15 MIN
         </div>
-        <div className="p-3 rounded-xl bg-red-950/40 text-red-400">
-          ↓ Bajadas históricas
-          <strong className="block text-3xl">{total >= 20 ? Math.round(100*down/total)+'%' : '—%'}</strong>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="p-3 rounded-xl bg-green-950/40 text-green-400">
+            Índice alcista
+            <strong className="block text-3xl">
+              {result.score}/100
+            </strong>
+          </div>
+          <div className="p-3 rounded-xl bg-red-950/40 text-red-400">
+            Índice bajista
+            <strong className="block text-3xl">
+              {100-result.score}/100
+            </strong>
+          </div>
         </div>
-        <p className="col-span-2 text-xs text-neutral-400">
-          {total} intervalos históricos. Frecuencia observada, no predicción validada.
-        </p>
+        <div className="text-xs text-neutral-400">
+          Precio de referencia: {usd(result.price)}
+        </div>
+        <div className="text-xs text-neutral-400">
+          Fin del intervalo: {new Date(result.end).toLocaleTimeString()}
+        </div>
+        <div className="text-xs text-neutral-400">
+          {saved ? 'Resultado guardado durante el intervalo.' :
+          'Almacenamiento no disponible.'}
+          {' '}Índice técnico experimental, no probabilidad de acierto.
+        </div>
       </div>
     })()}
     {h.length>1 && <svg viewBox="0 0 410 205" className="w-full max-h-80" role="img" aria-label="Historial BTC y escenarios estadísticos">
