@@ -820,6 +820,16 @@ async def websocket_events(websocket: WebSocket):
         ws_manager.disconnect(websocket)
 
 
+
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+
+frontend_dir = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+if frontend_dir.is_dir():
+    app.mount("/dashboard", StaticFiles(directory=str(frontend_dir), html=True), name="dashboard")
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
