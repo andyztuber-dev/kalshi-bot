@@ -27,11 +27,11 @@ export function BtcCandlestickChart({ candles, showPatterns = true, viewKey, tar
     if (!containerRef.current) return
 
     const chart = createChart(containerRef.current, {
-      layout: { background: { color: '#ffffff' }, textColor: '#131722', fontFamily: "-apple-system, 'Trebuchet MS', Roboto, Ubuntu, sans-serif", fontSize: 11 },
-      grid: { vertLines: { color: '#f0f3fa' }, horzLines: { color: '#f0f3fa' } },
+      layout: { background: { color: '#101419' }, textColor: '#cbd5e1', fontFamily: "-apple-system, 'Trebuchet MS', Roboto, Ubuntu, sans-serif", fontSize: 11 },
+      grid: { vertLines: { color: '#26323d' }, horzLines: { color: '#26323d' } },
       crosshair: { mode: CrosshairMode.Normal, vertLine: { color: '#9598a1', labelBackgroundColor: '#131722' }, horzLine: { color: '#9598a1', labelBackgroundColor: '#131722' } },
-      rightPriceScale: { borderColor: '#e0e3eb' },
-      timeScale: { borderColor: '#e0e3eb', timeVisible: true, secondsVisible: false },
+      rightPriceScale: { borderColor: '#334155' },
+      timeScale: { borderColor: '#334155', timeVisible: true, secondsVisible: false },
       autoSize: true,
     })
 
