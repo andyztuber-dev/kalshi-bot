@@ -286,10 +286,67 @@ export function BtcMarketView() {
     queryFn: fetchBtcMarket,
     refetchInterval: POLL_MS,
   })
+  const { data: hybrid, isError: hybridError } = useQuery({
+    queryKey: ['btc-hybrid'],
+    queryFn: async () => {
+      const response = await fetch('/api/btc/hybrid')
+      if (!response.ok) throw new Error('Hybrid unavailable')
+      return response.json()
+    },
+    refetchInterval: 15000,
+    retry: false
+  })
+
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-y-auto bg-neutral-950 text-neutral-100" style={{ fontFamily: "-apple-system, 'Trebuchet MS', Roboto, Ubuntu, sans-serif" }}>
       <MarketHeader price={candles?.[candles.length - 1]?.close} priceTime={candles?.[candles.length - 1]?.time} />
+      <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 p-4">
+        <div className="text-sm font-bold text-white">
+          MODELO HIBRIDO IA - BTC 15M
+        </div>
+        <div className="text-xs text-neutral-400">
+          XGBoost + LightGBM + Regresion logistica
+        </div>
+
+        {!hybridError &&
+         hybrid?.status === 'ok' &&
+         hybrid?.ticker === marketData?.market?.ticker ? (
+          <>
+            <div className="grid grid-cols-2 gap-3 mt-3">
+              <div className="rounded bg-green-950 p-3">
+                <div className="text-green-400">ALCISTA</div>
+                <div className="text-3xl font-bold text-green-400">
+                  {hybrid.prediction.up}%
+                </div>
+              </div>
+              <div className="rounded bg-red-950 p-3">
+                <div className="text-red-400">BAJISTA</div>
+                <div className="text-3xl font-bold text-red-400">
+                  {hybrid.prediction.down}%
+                </div>
+              </div>
+            </div>
+            <div className="mt-3 text-sm text-neutral-300">
+              Precision historica: {(hybrid.validation.accuracy * 100).toFixed(2)}%
+            </div>
+            <div className="text-xs text-neutral-400">
+              Muestras: {hybrid.validation.samples}
+            </div>
+            <div className="mt-2 text-xs text-yellow-400">
+              Experimental - Simulacion. Direccion de Coinbase,
+              no resultado oficial de Kalshi.
+              Sin ventaja predictiva demostrada.
+            </div>
+          </>
+        ) : (
+          <div className="mt-3 text-yellow-400">
+            {hybridError ? 'Modelo no disponible' :
+              'Esperando resultado del modelo...'}
+          </div>
+        )}
+      </div>
+
 
       <ResearchProjection
   target={marketData?.market?.floor_strike}
