@@ -236,6 +236,11 @@ async def ensure_recent_candles(granularity_seconds: int, lookback: timedelta) -
         )
         reconcile_margin = timedelta(seconds=granularity_seconds * RECONCILE_TRAILING_CANDLES)
         start = max(latest.open_time - reconcile_margin, now - lookback) if latest else now - lookback
+        if granularity_seconds == 60:
+            # Repair cold-start gaps even if the live ticker already inserted a row.
+            recent = get_cached_candles(60, timedelta(minutes=40))
+            if len(recent) < 35 or any(b['time'] - a['time'] != 60 for a, b in zip(recent, recent[1:])):
+                start = min(start, now - timedelta(minutes=45))
         if (now - start).total_seconds() < granularity_seconds:
             return 0
 
