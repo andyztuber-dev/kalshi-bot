@@ -130,6 +130,16 @@ function ExperimentalForecast() {
   }
   if(samples.length<20) return <div className="px-3 py-2 text-xs">Proyección experimental: historial insuficiente.</div>
   const mean=samples.reduce((a,b)=>a+b,0)/samples.length
+  // Walk-forward: each prediction uses only earlier completed returns.
+  let hits=0, misses=0, ties=0, running=samples.slice(0,20).reduce((a,b)=>a+b,0)
+  for(let i=20;i<samples.length;i++){
+    const predicted=Math.sign(running/i), actual=Math.sign(samples[i])
+    if(predicted===0 || actual===0) ties++
+    else if(predicted===actual) hits++
+    else misses++
+    running+=samples[i]
+  }
+  const evaluated=hits+misses
   const up=samples.filter(x=>x>0).length/samples.length
   const down=samples.filter(x=>x<0).length/samples.length
   const past=rows.slice(-30).map(c=>c.close)
@@ -148,6 +158,7 @@ function ExperimentalForecast() {
       <span>Subidas históricas: {(up*100).toFixed(1)}% · Bajadas: {(down*100).toFixed(1)}%</span>
       <span>Base: {usd(last.close)} · Proyección: {usd(future[15])}</span>
     </div>
+    <div className="text-xs mt-1">Prueba histórica secuencial: {evaluated ? (100*hits/evaluated).toFixed(1)+'% aciertos' : 'sin resultados suficientes'} · {hits} aciertos · {misses} errores · {ties} empates · {evaluated} evaluaciones direccionales.</div>
     <svg viewBox="0 0 600 125" className="w-full h-28" role="img" aria-label="Historial y proyección experimental de Bitcoin">
       <line x1={x(29)} x2={x(29)} y1="5" y2="110" stroke="#9598a1" strokeDasharray="3 3"/>
       <polyline points={historical} fill="none" stroke="#2962ff" strokeWidth="2"/>
