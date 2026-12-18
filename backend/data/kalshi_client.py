@@ -30,7 +30,7 @@ class KalshiClient:
     """Async Kalshi API client using RSA-PSS signature auth."""
 
     def __init__(self):
- self._private_key = None
+        self._private_key = None
 
     def _load_private_key(self):
         if self._private_key is not None:
