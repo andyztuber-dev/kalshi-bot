@@ -16,7 +16,7 @@ from backend.config import settings
 
 logger = logging.getLogger("trading_bot")
 
-BASE_URL = "https://api.elections.kalshi.com/trade-api/v2"
+BASE_URL = "https://external-api.kalshi.com/trade-api/v2"
 
 # Several jobs poll Kalshi every 1s (btc_poll_job, btc_ticker_poll_job) --
 # a 429 with no retry/backoff would surface as a generic exception indistinguishable
@@ -30,7 +30,7 @@ class KalshiClient:
     """Async Kalshi API client using RSA-PSS signature auth."""
 
     def __init__(self):
-        self._private_key = None
+ self._private_key = None
 
     def _load_private_key(self):
         if self._private_key is not None:
@@ -74,7 +74,7 @@ class KalshiClient:
         limiting is visible instead of surfacing as an opaque exception."""
         url = f"{BASE_URL}{path}"
         for attempt in range(_MAX_RATE_LIMIT_RETRIES + 1):
-            headers = self._sign_request(method, path)
+            headers = self._sign_request(method, path) if kalshi_credentials_present() else {"Content-Type": "application/json"}
             async with httpx.AsyncClient(timeout=15.0) as client:
                 response = await client.request(method, url, headers=headers, **kwargs)
             if response.status_code != 429:
