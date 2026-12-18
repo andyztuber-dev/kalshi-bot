@@ -228,3 +228,127 @@ def kalshi_features(candle):
 
     except (KeyError, TypeError, ValueError):
         return None
+import asyncio
+from datetime import datetime
+
+async def build_kalshi_dataset(limit=200):
+    markets = await fetch_kalshi_history(limit)
+    records = []
+
+    for market in markets:
+        if market.get("result") not in ("yes", "no"):
+            continue
+
+        start = int(datetime.fromisoformat(
+            market["open_time"].replace("Z", "+00:00")
+        ).timestamp())
+
+        end = int(datetime.fromisoformat(
+            market["close_time"].replace("Z", "+00:00")
+        ).timestamp())
+
+        if end - start != 900:
+            continue
+
+        try:
+            candles = await fetch_kalshi_candles(
+                market["ticker"], start, start + 60
+            )
+        except httpx.HTTPError:
+            await asyncio.sleep(2)
+            continue
+
+        for candle in candles:
+            if candle.get("end_period_ts") != start + 60:
+                continue
+
+            features = kalshi_features(candle)
+
+            if features is not None:
+                records.append({
+                    **features,
+                    "timestamp": start,
+                    "ticker": market["ticker"],
+                    "target": int(market["result"] == "yes")
+                })
+                break
+
+        await asyncio.sleep(0.2)
+
+    return pd.DataFrame(records)
+
+
+def train_kalshi_model(dataset):
+    if len(dataset) < 100:
+        raise ValueError("Insufficient Kalshi data")
+
+    dataset = dataset.drop_duplicates("ticker")
+    dataset = dataset.sort_values("timestamp")
+
+    X = dataset.drop(columns=[
+        "timestamp", "ticker", "target"
+    ])
+    y = dataset["target"].astype(int)
+
+    a = int(len(X) * 0.70)
+    b = int(len(X) * 0.85)
+
+    models = [
+        XGBClassifier(
+            n_estimators=100,
+            max_depth=3,
+            learning_rate=0.03,
+            eval_metric="logloss",
+            n_jobs=1,
+            random_state=42
+        ),
+        LGBMClassifier(
+            n_estimators=100,
+            num_leaves=15,
+            verbosity=-1,
+            n_jobs=1,
+            random_state=42
+        ),
+        make_pipeline(
+            StandardScaler(),
+            LogisticRegression(max_iter=2000)
+        )
+    ]
+
+    losses = []
+
+    for model in models:
+        model.fit(X.iloc[:a], y.iloc[:a])
+
+        p = model.predict_proba(X.iloc[a:b])
+
+        losses.append(log_loss(
+            y.iloc[a:b], p, labels=[0, 1]
+        ))
+
+    weights = 1 / np.maximum(losses, 0.001)
+    weights /= weights.sum()
+
+    p = sum(
+        w * m.predict_proba(X.iloc[b:])[:, 1]
+        for w, m in zip(weights, models)
+    )
+
+    report = {
+        "source": "kalshi",
+        "accuracy": float(accuracy_score(
+            y.iloc[b:], p >= 0.5
+        )),
+        "brier_score": float(brier_score_loss(
+            y.iloc[b:], p
+        )),
+        "samples": len(p),
+        "weights": weights.tolist(),
+        "market_baseline_brier": float(
+            brier_score_loss(
+                y.iloc[b:], X.iloc[b:]["midpoint"]
+            )
+        )
+    }
+
+    return models, weights, report
