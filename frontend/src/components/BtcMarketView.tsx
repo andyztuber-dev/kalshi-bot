@@ -100,7 +100,7 @@ const LOOKBACKS: { key: BtcLookback; label: string }[] = [
 ]
 
 
-function ResearchProjection({ target }: { target?: number }) {
+function ResearchProjection({ target, ticker, closeTime }: { target?: number; ticker?: string; closeTime?: string }) {
   const { data, isError } = useQuery({
     queryKey: ['btc-candles', '1m', '1d'],
     queryFn: () => fetchBtcCandles('1m', '1d'),
@@ -125,10 +125,13 @@ function ResearchProjection({ target }: { target?: number }) {
         Number.isFinite(c.close) && c.close > 0
       ).sort((a,b) => a.time-b.time)
 
-      const key = 'btc-research-15m-v2'
       const now = Date.now()
-      const slot = Math.floor(now/900000)*900000
-      const end = slot + 900000
+const end = Date.parse(closeTime ?? '')
+if (!ticker || !Number.isFinite(end) || end <= now) {
+  return <div>Esperando nuevo contrato de Kalshi...</div>
+}
+const slot = end - 900000
+const key = 'btc-research-v3-' + ticker
       const prices = candles.map(c => c.close)
 
       if (prices.length < 60 || isError ||
@@ -288,7 +291,11 @@ export function BtcMarketView() {
     <div className="flex-1 min-h-0 flex flex-col overflow-y-auto bg-neutral-950 text-neutral-100" style={{ fontFamily: "-apple-system, 'Trebuchet MS', Roboto, Ubuntu, sans-serif" }}>
       <MarketHeader price={candles?.[candles.length - 1]?.close} priceTime={candles?.[candles.length - 1]?.time} />
 
-      <ResearchProjection target={marketData?.market?.floor_strike} />
+      <ResearchProjection
+  target={marketData?.market?.floor_strike}
+  ticker={marketData?.market?.ticker}
+  closeTime={marketData?.market?.close_time}
+/>
 
       {/* toolbar: TradingView-style filter row */}
       <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 px-3 py-1.5 flex items-center gap-4 flex-wrap">
