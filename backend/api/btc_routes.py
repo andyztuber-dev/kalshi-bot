@@ -92,7 +92,52 @@ import logging
 _hybrid_lock = asyncio.Lock()
 _hybrid_model = None
 _hybrid_trained_at = 0
-_hybrid_results = {}
+from sqlalchemy import Table, Column, String, Float, JSON, MetaData, select, update
+from backend.models.database import engine, SessionLocal
+
+_hybrid_log = Table("btc_hybrid_predictions", MetaData(),
+    Column("ticker", String, primary_key=True),
+    Column("due", Float, nullable=False),
+    Column("response", JSON, nullable=False),
+    Column("final_price", Float),
+    Column("outcome", String, nullable=False, default="pending"))
+
+def _hybrid_table():
+    _hybrid_log.create(engine, checkfirst=True)
+
+def _saved_hybrid(ticker):
+    _hybrid_table()
+    with SessionLocal() as db:
+        return db.execute(select(_hybrid_log.c.response).where(_hybrid_log.c.ticker == ticker)).scalar_one_or_none()
+
+def _save_hybrid(response, due):
+    with SessionLocal() as db:
+        db.execute(_hybrid_log.insert().values(ticker=response["ticker"], due=due, response=response, outcome="pending"))
+        db.commit()
+
+@router.get("/hybrid-history")
+async def hybrid_history():
+    async with _hybrid_lock:
+        _hybrid_table()
+        rows = await candles_mod.get_candles("1m", "1d")
+        now = time.time()
+        prices = {c["time"] + 60: c["close"] for c in rows if c["time"] + 60 <= now and c["volume"] > 0}
+        with SessionLocal() as db:
+            pending = db.execute(select(_hybrid_log).where(_hybrid_log.c.outcome == "pending")).mappings().all()
+            for row in pending:
+                final = prices.get(row["due"])
+                if final is None:
+                    continue
+                p = row["response"]
+                actual_up = final > p["reference_price"]
+                predicted_up = p["prediction"]["up"] >= 50
+                outcome = "correct" if actual_up == predicted_up else "incorrect"
+                db.execute(update(_hybrid_log).where(_hybrid_log.c.ticker == row["ticker"]).values(final_price=final, outcome=outcome))
+            db.commit()
+            records = db.execute(select(_hybrid_log).order_by(_hybrid_log.c.due.desc())).mappings().all()
+        counts = {k: sum(r["outcome"] == k for r in records) for k in ("correct", "incorrect", "pending")}
+        return {"total": len(records), **counts, "history": [dict(r) for r in records[:50]]}
+
 
 
 @router.get("/hybrid")
@@ -111,8 +156,9 @@ async def get_hybrid():
             ticker = market["ticker"]
             now = time.time()
 
-            if ticker in _hybrid_results:
-                return _hybrid_results[ticker]
+            saved = _saved_hybrid(ticker)
+            if saved is not None:
+                return saved
 
             if (
                 _hybrid_model is None
@@ -177,13 +223,14 @@ async def get_hybrid():
                 "validation": report,
                 "reference_price": closed[-1]["close"],
                 "generated_at": now,
+                "reference_time": closed[-1]["time"] + 60,
+                "due": closed[-1]["time"] + 960,
                 "horizon_seconds": 900,
                 "simulation": True,
                 "target": "coinbase_direction"
             }
 
-            _hybrid_results.clear()
-            _hybrid_results[ticker] = response
+            _save_hybrid(response, response["due"])
 
             return response
 
