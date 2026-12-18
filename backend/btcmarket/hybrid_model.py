@@ -202,3 +202,29 @@ async def fetch_kalshi_candles(ticker, start, end):
         response.raise_for_status()
 
         return response.json().get("candlesticks", [])
+def kalshi_features(candle):
+    try:
+        bid = float(candle["yes_bid"]["close_dollars"])
+        ask = float(candle["yes_ask"]["close_dollars"])
+        price = float(candle["price"]["close_dollars"])
+        volume = float(candle["volume_fp"])
+        interest = float(candle["open_interest_fp"])
+
+        if not 0 <= bid <= ask <= 1:
+            return None
+
+        values = {
+            "midpoint": (bid + ask) / 2,
+            "spread": ask - bid,
+            "price": price,
+            "volume": np.log1p(volume),
+            "open_interest": np.log1p(interest)
+        }
+
+        if not all(np.isfinite(v) for v in values.values()):
+            return None
+
+        return values
+
+    except (KeyError, TypeError, ValueError):
+        return None
