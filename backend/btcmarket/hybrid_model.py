@@ -154,3 +154,51 @@ def predict(models, weights, candles):
         "down": round((1 - float(probability)) * 100, 2),
         "experimental": True
     }
+import httpx
+
+KALSHI_API = "https://external-api.kalshi.com/trade-api/v2"
+
+async def fetch_kalshi_history(limit=200):
+    markets = []
+    cursor = None
+
+    async with httpx.AsyncClient(timeout=30) as client:
+        while len(markets) < limit:
+            params = {
+                "series_ticker": "KXBTC15M",
+                "status": "settled",
+                "limit": min(200, limit - len(markets))
+            }
+
+            if cursor:
+                params["cursor"] = cursor
+
+            response = await client.get(
+                f"{KALSHI_API}/markets",
+                params=params
+            )
+            response.raise_for_status()
+            data = response.json()
+
+            markets.extend(data.get("markets", []))
+            cursor = data.get("cursor")
+
+            if not cursor or not data.get("markets"):
+                break
+
+    return markets
+
+
+async def fetch_kalshi_candles(ticker, start, end):
+    async with httpx.AsyncClient(timeout=30) as client:
+        response = await client.get(
+            f"{KALSHI_API}/series/KXBTC15M/markets/{ticker}/candlesticks",
+            params={
+                "start_ts": int(start),
+                "end_ts": int(end),
+                "period_interval": 1
+            }
+        )
+        response.raise_for_status()
+
+        return response.json().get("candlesticks", [])
