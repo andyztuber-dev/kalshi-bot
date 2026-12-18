@@ -237,3 +237,24 @@ async def get_hybrid():
         except Exception:
             logging.exception("Hybrid model error")
             return {"status": "model_error"}
+@router.get("/kalshi-data-check")
+async def kalshi_data_check():
+    from backend.btcmarket.hybrid_model import (
+        fetch_kalshi_history
+    )
+
+    markets = await fetch_kalshi_history(20)
+
+    return {
+        "source": "kalshi",
+        "contracts": len(markets),
+        "yes": sum(
+            m.get("result") == "yes"
+            for m in markets
+        ),
+        "no": sum(
+            m.get("result") == "no"
+            for m in markets
+        ),
+        "simulation": True
+    }
