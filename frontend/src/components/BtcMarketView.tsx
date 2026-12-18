@@ -119,9 +119,32 @@ function ResearchProjection({ target }: { target?: number }) {
   const y=(p:number)=>170-150*(p-low)/Math.max(high-low,1)
   return <section className="shrink-0 p-4 border-b border-neutral-800 bg-neutral-950 space-y-3">
     <div className="text-xs text-neutral-400">PRÓXIMOS 15 MINUTOS · SIMULACIÓN</div>
-    <div className="text-2xl font-bold text-yellow-400">TENDENCIA INDETERMINADA</div>
-    <div className="grid grid-cols-2 gap-2"><div className="p-3 rounded-xl bg-green-950/40 text-green-400">↑ Subida <strong className="block text-3xl">—%</strong></div><div className="p-3 rounded-xl bg-red-950/40 text-red-400">↓ Bajada <strong className="block text-3xl">—%</strong></div></div>
-    <p className="text-xs text-neutral-400">Modelo direccional pendiente de validación. Los escenarios muestran volatilidad, no una señal de compra.</p>
+        <div className="text-2xl font-bold text-yellow-400">ESTADÍSTICA HISTÓRICA · 15 MIN</div>
+    {(() => {
+      const candles = (data ?? []).filter(c => c.time + 60 <= Date.now()/1000 && Number.isFinite(c.close) && c.close > 0)
+      const moves: number[] = []
+      for (let i = 15; i < candles.length; i += 15) {
+        if (candles[i].time - candles[i-15].time === 900) {
+          moves.push(candles[i].close - candles[i-15].close)
+        }
+      }
+      const up = moves.filter(v => v > 0).length
+      const down = moves.filter(v => v < 0).length
+      const total = up + down
+      return <div className="grid grid-cols-2 gap-2">
+        <div className="p-3 rounded-xl bg-green-950/40 text-green-400">
+          ↑ Subidas históricas
+          <strong className="block text-3xl">{total >= 20 ? Math.round(100*up/total)+'%' : '—%'}</strong>
+        </div>
+        <div className="p-3 rounded-xl bg-red-950/40 text-red-400">
+          ↓ Bajadas históricas
+          <strong className="block text-3xl">{total >= 20 ? Math.round(100*down/total)+'%' : '—%'}</strong>
+        </div>
+        <p className="col-span-2 text-xs text-neutral-400">
+          {total} intervalos históricos. Frecuencia observada, no predicción validada.
+        </p>
+      </div>
+    })()}
     {h.length>1 && <svg viewBox="0 0 410 205" className="w-full max-h-80" role="img" aria-label="Historial BTC y escenarios estadísticos">
       {[20,70,120,170].map(v=><line key={v} x1="0" x2="350" y1={v} y2={v} stroke="#30343b" strokeDasharray="3 4"/>)}
       {valid && <polygon points={[...band.map((b,i)=>[200+i*10,y(b.hi)].join(',')),...band.map((b,i)=>[200+i*10,y(b.lo)].join(',')).reverse()].join(' ')} fill="#34d399" opacity=".15"/>}
