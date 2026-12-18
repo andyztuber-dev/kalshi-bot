@@ -99,11 +99,47 @@ const LOOKBACKS: { key: BtcLookback; label: string }[] = [
   { key: '1d', label: '1D' }, { key: '3d', label: '3D' }, { key: '1w', label: '1W' }, { key: '1m', label: '1M' },
 ]
 
+
+function ResearchProjection({ target }: { target?: number }) {
+  const { data, isError } = useQuery({
+    queryKey: ['btc-candles', '1m', '1d'],
+    queryFn: () => fetchBtcCandles('1m', '1d'),
+    refetchInterval: POLL_MS,
+  })
+  const h = (data ?? []).filter(c => Number.isFinite(c.close) && c.close > 0).slice(-31)
+  const last = h[h.length-1]
+  const returns = h.slice(1).map((c,i)=>Math.log(c.close/h[i].close))
+  const mean = returns.reduce((a,b)=>a+b,0)/Math.max(1,returns.length)
+  const sigma = Math.sqrt(returns.reduce((a,b)=>a+(b-mean)**2,0)/Math.max(1,returns.length-1))
+  const valid = !isError && !!last && returns.length>=20 && sigma>0 && Date.now()/1000-last.time<120 && h.slice(1).every((c,i)=>c.time-h[i].time===60)
+  const spot = last?.close ?? 0
+  const band = Array.from({length:16},(_,i)=>({lo:spot*Math.exp(-1.645*sigma*Math.sqrt(i)-sigma*sigma*i/2),hi:spot*Math.exp(1.645*sigma*Math.sqrt(i)-sigma*sigma*i/2)}))
+  const values = [...h.map(c=>c.close),...(valid?band.flatMap(b=>[b.lo,b.hi]):[]),...(target && Number.isFinite(target)?[target]:[])]
+  const low=Math.min(...values), high=Math.max(...values)
+  const y=(p:number)=>170-150*(p-low)/Math.max(high-low,1)
+  return <section className="shrink-0 p-4 border-b border-neutral-800 bg-neutral-950 space-y-3">
+    <div className="text-xs text-neutral-400">PRÓXIMOS 15 MINUTOS · SIMULACIÓN</div>
+    <div className="text-2xl font-bold text-yellow-400">TENDENCIA INDETERMINADA</div>
+    <div className="grid grid-cols-2 gap-2"><div className="p-3 rounded-xl bg-green-950/40 text-green-400">↑ Subida <strong className="block text-3xl">—%</strong></div><div className="p-3 rounded-xl bg-red-950/40 text-red-400">↓ Bajada <strong className="block text-3xl">—%</strong></div></div>
+    <p className="text-xs text-neutral-400">Modelo direccional pendiente de validación. Los escenarios muestran volatilidad, no una señal de compra.</p>
+    {h.length>1 && <svg viewBox="0 0 410 205" className="w-full max-h-80" role="img" aria-label="Historial BTC y escenarios estadísticos">
+      {[20,70,120,170].map(v=><line key={v} x1="0" x2="350" y1={v} y2={v} stroke="#30343b" strokeDasharray="3 4"/>)}
+      {valid && <polygon points={[...band.map((b,i)=>[200+i*10,y(b.hi)].join(',')),...band.map((b,i)=>[200+i*10,y(b.lo)].join(',')).reverse()].join(' ')} fill="#34d399" opacity=".15"/>}
+      <polyline points={h.map((c,i)=>[200*i/(h.length-1),y(c.close)].join(',')).join(' ')} stroke="#34d399" strokeWidth="2" fill="none"/>
+      {valid && <><polyline points={band.map((b,i)=>[200+i*10,y(b.hi)].join(',')).join(' ')} stroke="#34d399" strokeDasharray="4 4" fill="none"/><polyline points={band.map((b,i)=>[200+i*10,y(b.lo)].join(',')).join(' ')} stroke="#fb7185" strokeDasharray="4 4" fill="none"/></>}
+      {target && Number.isFinite(target)?<line x1="0" x2="350" y1={y(target)} y2={y(target)} stroke="#eab308" strokeDasharray="4 4"/>:null}
+      <line x1="200" x2="200" y1="10" y2="180" stroke="#777" strokeDasharray="3 3"/>
+      <g fill="#aaa" fontSize="10"><text x="0" y="198">Historial</text><text x="185" y="198">Ahora</text><text x="320" y="198">+15m</text>{[low,(low+high)/2,high].map((p,i)=><text key={i} x="354" y={y(p)+3}>{p.toFixed(0)}</text>)}</g>
+    </svg>}
+    <p className="text-xs text-neutral-400">{valid?'Banda teórica del 90% bajo volatilidad constante; cobertura no comprobada.':'Sin estimación: datos insuficientes o desactualizados.'} Amarillo: objetivo Kalshi.</p>
+  </section>
+}
+
 export function BtcMarketView() {
   const [interval, setInterval_] = useState<BtcInterval>('1m')
   const [lookback, setLookback] = useState<BtcLookback>('1d')
   const [historyRange, setHistoryRange] = useState<'1h' | '1d' | '1w' | '1m'>('1d')
-  const [showPatterns, setShowPatterns] = useState(true)
+  const [showPatterns, setShowPatterns] = useState(false)
   const viewKey = `${interval}-${lookback}`
 
   const { data: candles } = useQuery({
@@ -133,6 +169,8 @@ export function BtcMarketView() {
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-y-auto bg-neutral-950 text-neutral-100" style={{ fontFamily: "-apple-system, 'Trebuchet MS', Roboto, Ubuntu, sans-serif" }}>
       <MarketHeader price={candles?.[candles.length - 1]?.close} priceTime={candles?.[candles.length - 1]?.time} />
+
+      <ResearchProjection target={marketData?.market?.floor_strike} />
 
       {/* toolbar: TradingView-style filter row */}
       <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 px-3 py-1.5 flex items-center gap-4 flex-wrap">
