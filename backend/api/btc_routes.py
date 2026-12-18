@@ -84,3 +84,109 @@ async def get_signal():
     if not signal:
         return {"signal": None}
     return {"signal": asdict(signal)}
+
+import asyncio
+import time
+import logging
+
+_hybrid_lock = asyncio.Lock()
+_hybrid_model = None
+_hybrid_trained_at = 0
+_hybrid_results = {}
+
+
+@router.get("/hybrid")
+async def get_hybrid():
+    global _hybrid_model, _hybrid_trained_at
+
+    async with _hybrid_lock:
+        try:
+            from backend.btcmarket import hybrid_model
+
+            market = await kalshi_poll.get_current_market()
+
+            if not market or not market.get("ticker"):
+                return {"status": "waiting_market"}
+
+            ticker = market["ticker"]
+            now = time.time()
+
+            if ticker in _hybrid_results:
+                return _hybrid_results[ticker]
+
+            if (
+                _hybrid_model is None
+                or now - _hybrid_trained_at > 86400
+            ):
+                rows = await candles_mod.get_candles(
+                    "1m", "1w"
+                )
+
+                closed = [
+                    c for c in rows
+                    if c["time"] + 60 <= now
+                    and c["volume"] > 0
+                ]
+
+                if len(closed) < 1200:
+                    return {
+                        "status": "waiting_history",
+                        "candles": len(closed)
+                    }
+
+                _hybrid_model = await asyncio.to_thread(
+                    hybrid_model.train_model, closed
+                )
+
+                _hybrid_trained_at = time.time()
+
+            models, weights, report = _hybrid_model
+
+            rows = await candles_mod.get_candles(
+                "1m", "1d"
+            )
+
+            now = time.time()
+
+            closed = [
+                c for c in rows
+                if c["time"] + 60 <= now
+                and c["volume"] > 0
+            ]
+
+            if (
+                len(closed) < 60
+                or now - closed[-1]["time"] > 180
+            ):
+                return {"status": "waiting_data"}
+
+            result = await asyncio.to_thread(
+                hybrid_model.predict,
+                models,
+                weights,
+                closed
+            )
+
+            if result is None:
+                return {"status": "waiting_features"}
+
+            response = {
+                "status": "ok",
+                "ticker": ticker,
+                "prediction": result,
+                "validation": report,
+                "reference_price": closed[-1]["close"],
+                "generated_at": now,
+                "horizon_seconds": 900,
+                "simulation": True,
+                "target": "coinbase_direction"
+            }
+
+            _hybrid_results.clear()
+            _hybrid_results[ticker] = response
+
+            return response
+
+        except Exception:
+            logging.exception("Hybrid model error")
+            return {"status": "model_error"}
