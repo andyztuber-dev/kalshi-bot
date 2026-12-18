@@ -113,6 +113,51 @@ const LOOKBACKS: { key: BtcLookback; label: string }[] = [
   { key: '1d', label: '1D' }, { key: '3d', label: '3D' }, { key: '1w', label: '1W' }, { key: '1m', label: '1M' },
 ]
 
+
+function ExperimentalForecast() {
+  const { data, isError, dataUpdatedAt } = useQuery({
+    queryKey: ['btc-candles', '1m', '1d'],
+    queryFn: () => fetchBtcCandles('1m', '1d'),
+    refetchInterval: POLL_MS,
+  })
+  const now = Math.floor(Date.now()/1000)
+  const rows = Array.from(new Map((data ?? []).filter(c => Number.isFinite(c.close) && c.close > 0 && Number(c.time)+60 <= now).map(c => [Number(c.time), c])).values()).sort((a,b)=>Number(a.time)-Number(b.time))
+  const last = rows[rows.length-1]
+  if (isError || !last || now-Number(last.time)>180 || Date.now()-dataUpdatedAt>180000 || rows.length<90) return <div className="px-3 py-2 text-xs">Proyección experimental: esperando datos recientes suficientes.</div>
+  const samples: number[] = []
+  for(let i=15;i<rows.length;i+=15) {
+    if(Number(rows[i].time)-Number(rows[i-15].time)===900) samples.push(Math.log(rows[i].close/rows[i-15].close))
+  }
+  if(samples.length<20) return <div className="px-3 py-2 text-xs">Proyección experimental: historial insuficiente.</div>
+  const mean=samples.reduce((a,b)=>a+b,0)/samples.length
+  const up=samples.filter(x=>x>0).length/samples.length
+  const down=samples.filter(x=>x<0).length/samples.length
+  const past=rows.slice(-30).map(c=>c.close)
+  const future=Array.from({length:16},(_,i)=>last.close*Math.exp(mean*i/15))
+  const values=[...past,...future]
+  const lo=Math.min(...values), hi=Math.max(...values)
+  const y=(v:number)=>105-90*(v-lo)/(hi-lo || 1)
+  const x=(i:number)=>12+i*576/44
+  const historical=past.map((v,i)=>x(i)+','+y(v)).join(' ')
+  const projected=future.map((v,i)=>x(i+29)+','+y(v)).join(' ')
+  const color=mean>=0?'#168578':'#d84343'
+  return <div className="shrink-0 border-b border-[#e0e3eb] px-3 py-2 bg-white">
+    <div className="flex flex-wrap gap-3 items-center text-xs">
+      <strong>BTC · Próximos 15 minutos · Experimental</strong>
+      <strong style={{color}}>{mean>0?'SUBE':mean<0?'BAJA':'ESTABLE'}</strong>
+      <span>Subidas históricas: {(up*100).toFixed(1)}% · Bajadas: {(down*100).toFixed(1)}%</span>
+      <span>Base: {usd(last.close)} · Proyección: {usd(future[15])}</span>
+    </div>
+    <svg viewBox="0 0 600 125" className="w-full h-28" role="img" aria-label="Historial y proyección experimental de Bitcoin">
+      <line x1={x(29)} x2={x(29)} y1="5" y2="110" stroke="#9598a1" strokeDasharray="3 3"/>
+      <polyline points={historical} fill="none" stroke="#2962ff" strokeWidth="2"/>
+      <polyline points={projected} fill="none" stroke={color} strokeWidth="2" strokeDasharray="5 3"/>
+      <text x="12" y="122" fontSize="10" fill="#787b86">Historial</text><text x={x(29)} y="122" fontSize="10" fill="#787b86">Último cierre</text><text x="550" y="122" fontSize="10" fill="#787b86">+15 min</text>
+    </svg>
+    <div className="text-[10px] text-[#787b86]">Modelo base: media de {samples.length} retornos históricos de 15 min no superpuestos. Frecuencias históricas, no probabilidades calibradas. Predicción no validada; no ejecuta órdenes.</div>
+  </div>
+}
+
 export function BtcMarketView() {
   const [interval, setInterval_] = useState<BtcInterval>('1m')
   const [lookback, setLookback] = useState<BtcLookback>('1d')
@@ -147,6 +192,7 @@ export function BtcMarketView() {
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-white text-[#131722]" style={{ fontFamily: "-apple-system, 'Trebuchet MS', Roboto, Ubuntu, sans-serif" }}>
       <MarketHeader />
+      <ExperimentalForecast />
 
       {/* toolbar: TradingView-style filter row */}
       <div className="shrink-0 border-b border-[#e0e3eb] bg-white px-3 py-1.5 flex items-center gap-4 flex-wrap">
