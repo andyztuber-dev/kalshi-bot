@@ -39,7 +39,7 @@ function ToolbarButton({ active, onClick, children }: { active: boolean; onClick
 
 // ── header ────────────────────────────────────────────────────────────────────
 
-function MarketHeader() {
+function MarketHeader({ price, priceTime }: { price?: number; priceTime?: number }) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => { const id = window.setInterval(() => setNow(Date.now()), 250); return () => window.clearInterval(id) }, [])
   const { data, dataUpdatedAt, isError } = useQuery({
@@ -57,42 +57,22 @@ function MarketHeader() {
     )
   }
 
-  const yesMidPct = ((market.yes_bid + market.yes_ask) / 2 * 100).toFixed(1)
   const age = Math.max(0, now - dataUpdatedAt)
   const stale = isError || age > 5000 || Date.parse(market.close_time) <= now
-
+  const quote = (n: number) => Number.isFinite(n) ? (n * 100).toFixed(1) + '¢' : '—'
   return (
-    <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 px-4 py-2 flex items-center gap-5 flex-wrap">
-      <div>
-        <span className="text-[13px] font-semibold text-neutral-100">
-          {market.title}
-        </span>
-        <span className="ml-2 text-[10px] text-[#787b86]">{market.ticker}</span>
+    <section className="shrink-0 bg-neutral-950 p-4 border-b border-neutral-800 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div><div className="text-xs text-neutral-400">BITCOIN / USD · Coinbase</div><div className="text-3xl md:text-5xl font-bold tabular-nums">{usd(price)}</div><div className="text-xs text-neutral-400">{priceTime ? 'Vela: ' + new Date(priceTime * 1000).toLocaleTimeString() : 'Sin precio disponible'}</div></div>
+        <div className="text-right"><div className="text-xs text-neutral-400">CIERRE DEL MERCADO</div><div className="text-3xl md:text-5xl font-bold tabular-nums">{timeRemaining(market.close_time)}</div><div className="text-xs text-neutral-400">Objetivo: {usd(market.floor_strike)}</div></div>
       </div>
-      <div className="text-[11px]">
-        <span className="text-[#787b86] mr-1">Target</span>
-        <span className="text-[#ff9800] font-medium tabular-nums">{usd(market.floor_strike)}</span>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="rounded-xl border border-green-900 bg-green-950/30 p-3"><div className="text-green-400 font-semibold">YES · Precio de compra</div><div className="text-3xl text-green-400 font-bold tabular-nums">{stale ? '—' : quote(market.yes_ask)}</div><div className="text-xs text-neutral-400">Bid: {stale ? '—' : quote(market.yes_bid)}</div></div>
+        <div className="rounded-xl border border-red-900 bg-red-950/30 p-3"><div className="text-red-400 font-semibold">NO · Precio de compra</div><div className="text-3xl text-red-400 font-bold tabular-nums">{stale ? '—' : quote(market.no_ask)}</div><div className="text-xs text-neutral-400">Bid: {stale ? '—' : quote(market.no_bid)}</div></div>
       </div>
-      <div className="text-[11px]">
-        <span className="text-[#787b86] mr-1">YES (precio medio)</span>
-        <span className="text-[#26a69a] font-medium tabular-nums">{yesMidPct}%</span>
-        <span className="text-[#9598a1] ml-1">
-          ({(market.yes_bid * 100).toFixed(0)}/{(market.yes_ask * 100).toFixed(0)}c)
-        </span>
-      </div>
-      <div className="text-[11px]">
-        <span className="text-[#787b86] mr-1">Volume</span>
-        <span className="text-neutral-100 tabular-nums">{market.volume.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
-      </div>
-      <div className="text-[11px]">
-        <span className="text-[#787b86] mr-1">Closes in</span>
-        <span className="text-neutral-100 tabular-nums font-semibold">{timeRemaining(market.close_time)}</span>
-      </div>
-      <div className="text-[11px]"><span className="mr-1">NO</span><span className="text-red-400 font-semibold">{(market.no_bid * 100).toFixed(0)}/{(market.no_ask * 100).toFixed(0)}¢</span></div>
-      <div className="text-[11px]"><span className={stale ? "text-red-400" : "text-green-400"}>{stale ? "Datos desactualizados" : "Respuesta recibida"} · {Math.round(age)} ms</span></div>
-      <div className="flex-1" />
-      <span className="text-[10px] text-[#9598a1]">Settles on CF Benchmarks BRTI · BTC price feed below is a Coinbase spot proxy, not licensed BRTI data</span>
-    </div>
+      <div className="flex flex-wrap gap-3 text-xs text-neutral-400"><span className={stale ? 'text-red-400' : 'text-green-400'}>{stale ? 'Datos desactualizados' : 'Respuesta recibida'} · {age} ms</span><span>{market.ticker}</span><span>Sin predicción validada · Cotizaciones, no pronósticos</span></div>
+      <div className="text-xs text-neutral-500">Simulación · Coinbase es una referencia; Kalshi liquida con BRTI.</div>
+    </section>
   )
 }
 
@@ -151,8 +131,8 @@ export function BtcMarketView() {
   })
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-neutral-950 text-neutral-100" style={{ fontFamily: "-apple-system, 'Trebuchet MS', Roboto, Ubuntu, sans-serif" }}>
-      <MarketHeader />
+    <div className="flex-1 min-h-0 flex flex-col overflow-y-auto bg-neutral-950 text-neutral-100" style={{ fontFamily: "-apple-system, 'Trebuchet MS', Roboto, Ubuntu, sans-serif" }}>
+      <MarketHeader price={candles?.[candles.length - 1]?.close} priceTime={candles?.[candles.length - 1]?.time} />
 
       {/* toolbar: TradingView-style filter row */}
       <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 px-3 py-1.5 flex items-center gap-4 flex-wrap">
@@ -182,7 +162,7 @@ export function BtcMarketView() {
       </div>
 
       {/* 2x2 grid: all four charts share the same filters, theme, pattern markers, and view-state preservation */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 auto-rows-[300px] overflow-y-auto">
+      <div className="shrink-0 grid grid-cols-1 md:grid-cols-2 auto-rows-[300px] overflow-y-auto">
         <div className="border-b border-r border-neutral-800 min-h-0">
           <ChartPanel title="BTC/USD Candlestick (Coinbase)">
             <BtcCandlestickChart candles={candles ?? []} showPatterns={showPatterns} viewKey={viewKey} />
