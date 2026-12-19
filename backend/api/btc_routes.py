@@ -627,7 +627,19 @@ async def math_signal():
     down=sum(v=="BAJA" for v in votes.values())
     if up+down<3:
         return {"status":"waiting_data","signals":votes,"reference_time":start}
-    response={"status":"ok","reference_time":start,"due":start+900,"signals":votes,"direction":"SUBE" if up>down else "BAJA" if down>up else "NEUTRAL","up_votes":up,"down_votes":down,"experimental":True,"raw_features":values,"flow":flow,"formula_features":f}
+    # Learn per-formula directional reliability exclusively from earlier settled periods.
+    with SessionLocal() as db:
+        past = db.execute(select(_math_log.c.response)).scalars().all()
+    reliability = {}
+    for name in votes:
+        observations = [p for p in past if p.get("due",start+1)<start and p.get("actual") in ("SUBE","BAJA") and p.get("signals",{}).get(name) in ("SUBE","BAJA")]
+        hits = sum(p["signals"][name]==p["actual"] for p in observations)
+        n = len(observations)
+        # Shrink to equal weights until enough prospective evidence exists.
+        reliability[name] = {"samples":n,"hits":hits,"weight":max(0.0,2*(hits+20)/(n+40)-1) if n>=100 else 0.0}
+    calibrated = all(reliability[k]["samples"]>=100 for k,v in votes.items() if v in ("SUBE","BAJA"))
+    score = sum((1 if v=="SUBE" else -1 if v=="BAJA" else 0)*(reliability[k]["weight"] if calibrated else 1.0) for k,v in votes.items())
+    response={"status":"ok","reference_time":start,"due":start+900,"signals":votes,"direction":"SUBE" if score>1e-9 else "BAJA" if score< -1e-9 else "NEUTRAL","calibration":reliability,"calibrated":calibrated,"up_votes":up,"down_votes":down,"experimental":True,"raw_features":values,"flow":flow,"formula_features":f}
     if time.time()>=start+60:
         return {"status":"waiting_next_period","reference_time":start}
     with SessionLocal() as db:
