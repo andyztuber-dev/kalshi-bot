@@ -365,6 +365,26 @@ function DirectionEvidence() {
   </section>
 }
 
+function MathSignal() {
+  const {data,isError}=useQuery({queryKey:['btc-math-signal'],queryFn:async()=>{
+    const r=await fetch('/api/btc/math-signal',{cache:'no-store'})
+    if(!r.ok)throw new Error('Math signal unavailable')
+    return await r.json() as {status:string;reference_time:number;direction?:string;signals?:Record<string,string|null>;up_votes?:number;down_votes?:number}
+  },refetchInterval:5000,retry:false})
+  const [now,setNow]=useState(Date.now()/1000)
+  useEffect(()=>{const id=window.setInterval(()=>setNow(Date.now()/1000),1000);return()=>window.clearInterval(id)},[])
+  const current=!isError&&data?.reference_time===Math.floor(now/900)*900
+  const direction=current&&data?.status==='ok'?data.direction:null
+  const color=(v?:string|null)=>v==='SUBE'?'#26d6a0':v==='BAJA'?'#f05263':'#eab308'
+  return <section className="p-4 space-y-3 border-t border-neutral-800">
+    <div className="font-bold text-white">MOTOR MATEMÁTICO · 15M</div>
+    <div style={{fontSize:32,fontWeight:800,textAlign:'center',color:color(direction)}}>{direction??'Sin señal válida'}</div>
+    {direction&&<div className="text-xs">Votos: {data?.up_votes} SUBE · {data?.down_votes} BAJA</div>}
+    {['CVD','Microprecio','OFI','Hawkes'].map(k=><div key={k} style={{display:'flex',justifyContent:'space-between'}}><span>{k}</span><span style={{color:color(current?data?.signals?.[k]:null)}}>{current?data?.signals?.[k]??'Sin datos':'Sin datos'}</span></div>)}
+    <div className="text-xs text-neutral-400">Votación experimental independiente, fija por período. No es una probabilidad calibrada.</div>
+  </section>
+}
+
 function CoinbaseHybrid() {
   const {data,isError}=useQuery({queryKey:['coinbase-hybrid'],queryFn:()=>fetchHybridPrediction('coinbase'),refetchInterval:5000,retry:false})
   const [now,setNow]=useState(Date.now()/1000)
@@ -467,7 +487,7 @@ function StreamingLivePanels({children}: {children: React.ReactNode}) {
   const data=connected?stream:fallback.data
   const failed=!connected&&fallback.isError
   return <>
-    <div className="btc-terminal-grid"><main className="btc-terminal-chart">{children}</main><aside className="btc-terminal-side"><section className="btc-spot"><span>BTC / USD · Coinbase</span><strong>{!failed && data?.spot_fresh && Date.now()/1000-(data.spot_trade_at??0)<=12 ? usd(data.spot) : '—'}</strong><small>{connected?'Stream conectado':'REST de respaldo'} · Solo análisis</small></section><CoinbaseHybrid /></aside></div>
+    <div className="btc-terminal-grid"><main className="btc-terminal-chart">{children}</main><aside className="btc-terminal-side"><section className="btc-spot"><span>BTC / USD · Coinbase</span><strong>{!failed && data?.spot_fresh && Date.now()/1000-(data.spot_trade_at??0)<=12 ? usd(data.spot) : '—'}</strong><small>{connected?'Stream conectado':'REST de respaldo'} · Solo análisis</small></section><CoinbaseHybrid /><MathSignal /></aside></div>
     <details className="btc-terminal-details"><summary>Cotizaciones y cierre Kalshi</summary><MarketHeader data={data} isError={failed} transport={connected?'stream':'REST'}/></details>
     <details style={{margin:12,padding:12,border:"1px solid #344359",borderRadius:10,background:"#101722"}}><summary>Contrato Kalshi y fuentes</summary><LiveForecastPanel data={data} isError={failed}/></details>
   </>
