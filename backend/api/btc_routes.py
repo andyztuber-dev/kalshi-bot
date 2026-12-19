@@ -317,8 +317,34 @@ async def kalshi_training():
         )
 
     return _kalshi_training_state
+_prediction_lock = asyncio.Lock()
+_prediction_cache = None
+_prediction_next = 0.0
+
 @router.get("/kalshi-prediction")
 async def kalshi_prediction():
+    global _prediction_cache, _prediction_next
+    async with _prediction_lock:
+        now = time.time()
+        if _prediction_cache and _prediction_cache["expires"] > now:
+            return _prediction_cache["response"]
+        if now < _prediction_next:
+            return {"status": "waiting_retry"}
+        _prediction_next = now + 15
+        result = await _compute_kalshi_prediction()
+        if result.get("status") == "ok":
+            from datetime import datetime
+            expires = datetime.fromisoformat(result["close_time"].replace("Z", "+00:00")).timestamp()
+            if time.time() < expires:
+                _prediction_cache = {"expires": expires, "response": result}
+            else:
+                return {"status": "waiting_market"}
+        elif result.get("status") == "error" and "429" in result.get("message", ""):
+            _prediction_next = time.time() + 60
+            return {"status": "rate_limited", "retry_after_seconds": 60}
+        return result
+
+async def _compute_kalshi_prediction():
     from datetime import datetime
     import time
     import httpx
@@ -334,17 +360,8 @@ async def kalshi_prediction():
         return _kalshi_training_state
 
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            response = await client.get(
-                f"{KALSHI_API}/markets",
-                params={
-                    "series_ticker": "KXBTC15M",
-                    "status": "open",
-                    "limit": 100
-                }
-            )
-            response.raise_for_status()
-            markets = response.json().get("markets", [])
+        market = await kalshi_poll.get_current_market()
+        markets = [market] if market else []
 
         now = time.time()
 
