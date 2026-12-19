@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { fetchBtcCandles, fetchBtcMarket, fetchBtcHistory, fetchKalshiCandles, type BtcInterval, type BtcLookback } from '../api'
+import { fetchBtcCandles, fetchBtcMarket, fetchBtcHistory, fetchKalshiCandles, fetchHybridPrediction, fetchPredictionHistory, type HybridPrediction, type BtcInterval, type BtcLookback } from '../api'
 
 import { BtcCandlestickChart } from './BtcCandlestickChart'
 import { BtcProbabilityChart } from './BtcProbabilityChart'
@@ -264,15 +264,52 @@ function HybridChart({target}: {target?: number}) {
   </div>
 }
 
-function HybridHistory() {
-  const {data,isError}=useQuery({queryKey:['hybrid-history'],queryFn:async()=>{const r=await fetch('/api/btc/hybrid-history');if(!r.ok)throw new Error('History unavailable');return r.json() as Promise<{total:number;correct:number;incorrect:number;pending:number;history:{ticker:string;due:number;outcome:string;final_price:number|null;response:{reference_price:number;prediction:{up:number;down:number}}}[]}>},refetchInterval:60000})
-  if(isError||!data)return <div className="text-xs text-neutral-400">Historial: {isError?'no disponible':'cargando...'}</div>
+function HybridHistory({source}: {source: 'kalshi' | 'coinbase'}) {
+  const {data,isError}=useQuery({queryKey:['hybrid-history',source],queryFn:()=>fetchPredictionHistory(source),refetchInterval:60000})
+  const kalshi=source==='kalshi'
+  if(isError||!data)return <div className="text-xs text-neutral-400">Historial {kalshi?'Kalshi':'Coinbase'}: {isError?'no disponible':'cargando...'}</div>
   const settled=data.correct+data.incorrect
-  return <div className="mt-3 text-sm space-y-2">
-    <div className="font-bold">Resultados registrados · Coinbase 15 min</div>
+  return <div className="mt-3 text-sm space-y-2 border-t border-neutral-800 pt-3">
+    <div className="font-bold">Resultados registrados · {kalshi?'Kalshi (liquidación oficial)':'Coinbase (dirección BTC 15 min)'}</div>
     <div>Total: {data.total} · Aciertos: {data.correct} · Errores: {data.incorrect} · Pendientes: {data.pending}</div>
-    <div>Precisión en vivo: {settled?(100*data.correct/settled).toFixed(2)+'%':'Sin resultados'}</div>
-    <div className="max-h-64 overflow-auto">{data.history.map(r=><div key={r.ticker} className="border-t border-neutral-800 py-2 text-xs">{new Date(r.due*1000).toLocaleString()} · {r.response.prediction.up>=50?'Alcista':'Bajista'} · {usd(r.response.reference_price)} → {usd(r.final_price)} · {r.outcome==='correct'?'Acierto':r.outcome==='incorrect'?'Error':'Pendiente'}</div>)}</div>
+    <div>Precisión en vivo: {settled?(100*data.correct/settled).toFixed(2)+'% ('+settled+' resueltos)':'Sin resultados'}</div>
+    <div className="max-h-64 overflow-auto">{data.history.map(r=><div key={r.ticker} className="border-t border-neutral-800 py-2 text-xs">{new Date(r.due*1000).toLocaleString()} · {kalshi?r.ticker+' · ':''}{r.response.prediction.up>=50?(kalshi?'YES':'Alcista'):(kalshi?'NO':'Bajista')} · {kalshi?'Resultado oficial: '+(r.official_result?.toUpperCase()??'pendiente'):usd(r.response.reference_price)+' → '+usd(r.final_price)} · {r.outcome==='correct'?'Acierto':r.outcome==='incorrect'?'Error':'Pendiente'}</div>)}</div>
+  </div>
+}
+
+const hybridStatus: Record<string,string> = {
+  not_started:'Preparando entrenamiento', downloading:'Descargando contratos históricos de Kalshi',
+  training:'Entrenando los tres modelos', ready:'Modelo listo; esperando contrato',
+  training_error:'Entrenamiento no disponible; reintento automático',
+  waiting_first_candle:'Esperando el cierre del primer minuto del contrato',
+  waiting_next_contract:'Esperando el próximo contrato para emitir un pronóstico a tiempo',
+  waiting_features:'Datos del primer minuto insuficientes', waiting_market:'Esperando contrato vigente',
+  waiting_retry:'Esperando siguiente actualización', rate_limited:'Límite de solicitudes; reintentando',
+  waiting_history:'Historial insuficiente', waiting_data:'Datos insuficientes o desactualizados',
+  model_error:'Error del modelo', error:'Datos o modelo no disponibles'
+}
+
+function ValidationMetrics({model}: {model: HybridPrediction}) {
+  const v=model.validation
+  if(!v)return null
+  return <div className="mt-3 text-sm space-y-1">
+    <div>Precisión fuera de muestra: {(v.accuracy*100).toFixed(2)}% · {v.samples} observaciones</div>
+    <div className="text-xs text-neutral-300">Brier: {v.brier_score.toFixed(4)} · Log loss: {v.log_loss.toFixed(4)} (menor es mejor)</div>
+    {v.market_baseline_brier !== undefined && <div className="text-xs text-neutral-300">Referencia del mercado: Brier {v.market_baseline_brier.toFixed(4)} · Aciertos {v.market_baseline_accuracy === undefined ? '—' : (100*v.market_baseline_accuracy).toFixed(2)+'%'}</div>}
+    {v.train_samples !== undefined && <div className="text-xs text-neutral-400">Entrenamiento: {v.train_samples} · Validación: {v.validation_samples} · Prueba cronológica: {v.samples}</div>}
+  </div>
+}
+
+function CoinbaseHybrid() {
+  const {data,isError}=useQuery({queryKey:['coinbase-hybrid'],queryFn:()=>fetchHybridPrediction('coinbase'),refetchInterval:60000,retry:false})
+  const current=data?.status==='ok' && data.prediction && (data.due??0)>Date.now()/1000
+  return <div className="mt-4 border-t border-neutral-800 pt-3">
+    <div className="font-bold text-sm">Modelo Coinbase · Dirección BTC a 15 min</div>
+    {current && data?.prediction ? <div className="text-sm mt-2">Alcista {data.prediction.up}% · Bajista {data.prediction.down}%</div> :
+      <div className="text-xs text-neutral-400">{isError?'Modelo no disponible':hybridStatus[data?.status??'']??'Esperando pronóstico vigente'}</div>}
+    {data?.validation && <ValidationMetrics model={data}/>}
+    <p className="text-xs text-neutral-400">Objetivo diferente a la liquidación del contrato Kalshi; solo análisis experimental.</p>
+    <HybridHistory source="coinbase"/>
   </div>
 }
 
@@ -308,11 +345,7 @@ export function BtcMarketView() {
   })
   const { data: hybrid, isError: hybridError } = useQuery({
     queryKey: ['btc-hybrid'],
-    queryFn: async () => {
-      const response = await fetch('/api/btc/kalshi-prediction')
-      if (!response.ok) throw new Error('Hybrid unavailable')
-      return response.json()
-    },
+    queryFn: () => fetchHybridPrediction('kalshi'),
     refetchInterval: 15000,
     retry: false
   })
@@ -330,29 +363,26 @@ export function BtcMarketView() {
         </div>
 
         {!hybridError &&
-         hybrid?.status === 'ok' &&
+         hybrid?.status === 'ok' && hybrid.prediction &&
+         (hybrid.due??0)>Date.now()/1000 &&
          hybrid?.ticker === marketData?.market?.ticker ? (
           <>
             <div className="grid grid-cols-2 gap-3 mt-3">
               <div className="rounded bg-green-950 p-3">
-                <div className="text-green-400">ALCISTA</div>
+                <div className="text-green-400">YES</div>
                 <div className="text-3xl font-bold text-green-400">
                   {hybrid.prediction.up}%
                 </div>
               </div>
               <div className="rounded bg-red-950 p-3">
-                <div className="text-red-400">BAJISTA</div>
+                <div className="text-red-400">NO</div>
                 <div className="text-3xl font-bold text-red-400">
                   {hybrid.prediction.down}%
                 </div>
               </div>
             </div>
-            <div className="mt-3 text-sm text-neutral-300">
-              Precision historica: {(hybrid.validation.accuracy * 100).toFixed(2)}%
-            </div>
-            <div className="text-xs text-neutral-400">
-              Muestras: {hybrid.validation.samples}
-            </div>
+            <ValidationMetrics model={hybrid}/>
+            <div className="text-xs text-neutral-400">Contrato: {hybrid.ticker} · Cierre: {new Date((hybrid.due??0)*1000).toLocaleTimeString()} · Strike: {usd(hybrid.reference_price)}</div>
             <div className="mt-2 text-xs text-yellow-400">
               Modelo experimental entrenado con contratos de Kalshi.
 Prediccion YES/NO del contrato vigente.
@@ -362,11 +392,12 @@ Sin ventaja predictiva demostrada.
         ) : (
           <div className="mt-3 text-yellow-400">
             {hybridError ? 'Modelo no disponible' :
-              'Esperando resultado del modelo...'}
+              (hybridStatus[hybrid?.status??'']??'Esperando resultado del modelo...')}
           </div>
         )}
         <HybridChart target={marketData?.market?.floor_strike} />
-        <HybridHistory />
+        <HybridHistory source="kalshi" />
+        <CoinbaseHybrid />
         {(() => {
   const p = Array.from(
     new Map((candles ?? [])
@@ -514,3 +545,4 @@ Sin ventaja predictiva demostrada.
     </div>
   )
 }
+

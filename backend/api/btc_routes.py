@@ -258,68 +258,123 @@ async def kalshi_data_check():
         ),
         "simulation": True
     }
-import asyncio
+from sqlalchemy.exc import IntegrityError
 
 _kalshi_training_task = None
 _kalshi_training_state = {"status": "not_started"}
 _kalshi_trained_model = None
+_kalshi_retry_at = 0.0
+_prediction_lock = asyncio.Lock()
+_prediction_cache = None
+_prediction_next = 0.0
+_kalshi_history_lock = asyncio.Lock()
+
+# Deliberately separate from Coinbase direction history. No orders or trades.
+_kalshi_log = Table("btc_kalshi_predictions_v1", MetaData(),
+    Column("ticker", String, primary_key=True),
+    Column("due", Float, nullable=False),
+    Column("response", JSON, nullable=False),
+    Column("official_result", String),
+    Column("outcome", String, nullable=False, default="pending"),
+    Column("last_checked", Float, nullable=False, default=0.0))
+
+
+def _kalshi_saved(ticker):
+    _kalshi_log.create(engine, checkfirst=True)
+    with SessionLocal() as db:
+        return db.execute(select(_kalshi_log.c.response).where(
+            _kalshi_log.c.ticker == ticker)).scalar_one_or_none()
+
+
+def _kalshi_save(response, due):
+    with SessionLocal() as db:
+        try:
+            db.execute(_kalshi_log.insert().values(ticker=response["ticker"],
+                due=due, response=response, outcome="pending", last_checked=0.0))
+            db.commit()
+            return response
+        except IntegrityError:
+            db.rollback()
+            # Another worker may have persisted this same contract.
+            existing = db.execute(select(_kalshi_log.c.response).where(
+                _kalshi_log.c.ticker == response["ticker"])).scalar_one_or_none()
+            if existing is None:
+                raise
+            return existing
+
+
+@router.get("/kalshi-prediction-history")
+async def kalshi_prediction_history():
+    from backend.btcmarket.hybrid_model import fetch_official_result
+    import httpx
+
+    async with _kalshi_history_lock:
+        _kalshi_log.create(engine, checkfirst=True)
+        now = time.time()
+        with SessionLocal() as db:
+            pending = db.execute(select(_kalshi_log).where(
+                _kalshi_log.c.outcome == "pending",
+                _kalshi_log.c.due <= now,
+                _kalshi_log.c.last_checked < now - 60,
+            ).order_by(_kalshi_log.c.last_checked, _kalshi_log.c.due).limit(10)).mappings().all()
+        for row in pending:
+            try:
+                result = await fetch_official_result(row["ticker"])
+            except httpx.HTTPError as exc:
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
+                    break
+                result = None
+            values = {"last_checked": time.time()}
+            if result in ("yes", "no"):
+                predicted_yes = row["response"]["prediction"]["up"] >= 50
+                values.update(official_result=result,
+                    outcome="correct" if predicted_yes == (result == "yes") else "incorrect")
+            with SessionLocal() as db:
+                db.execute(update(_kalshi_log).where(
+                    _kalshi_log.c.ticker == row["ticker"],
+                    _kalshi_log.c.outcome == "pending").values(**values))
+                db.commit()
+            await asyncio.sleep(0.3)
+        with SessionLocal() as db:
+            from sqlalchemy import func
+            counts = dict(db.execute(select(_kalshi_log.c.outcome, func.count())
+                .group_by(_kalshi_log.c.outcome)).all())
+            records = db.execute(select(_kalshi_log).order_by(
+                _kalshi_log.c.due.desc()).limit(50)).mappings().all()
+        return {"source": "kalshi", "total": sum(counts.values()),
+                **{k: counts.get(k, 0) for k in ("correct", "incorrect", "pending")},
+                "history": [dict(r) for r in records], "simulation": True}
 
 
 async def run_kalshi_training():
-    global _kalshi_training_state
-    global _kalshi_trained_model
-
-    from backend.btcmarket.hybrid_model import (
-        build_kalshi_dataset,
-        train_kalshi_model
-    )
-
+    global _kalshi_training_state, _kalshi_trained_model, _kalshi_retry_at
+    from backend.btcmarket.hybrid_model import build_kalshi_dataset, train_kalshi_model
     try:
-        _kalshi_training_state = {
-            "status": "downloading"
-        }
-
-        dataset = await build_kalshi_dataset(200)
-
-        _kalshi_training_state = {
-            "status": "training",
-            "contracts": len(dataset)
-        }
-
-        _kalshi_trained_model = await asyncio.to_thread(
-            train_kalshi_model, dataset
-        )
-
-        models, weights, report = _kalshi_trained_model
-
-        _kalshi_training_state = {
-            "status": "ready",
-            "source": "kalshi",
-            "contracts": len(dataset),
-            "validation": report,
-            "simulation": True
-        }
-
-    except Exception as exc:
-        _kalshi_training_state = {
-            "status": "error",
-            "message": str(exc)
-        }
+        _kalshi_training_state = {"status": "downloading", "simulation": True}
+        dataset = await build_kalshi_dataset(400)
+        _kalshi_training_state = {"status": "training", "contracts": len(dataset),
+                                  "simulation": True}
+        trained = await asyncio.to_thread(train_kalshi_model, dataset)
+        _kalshi_trained_model = trained
+        _kalshi_training_state = {"status": "ready", "source": "kalshi",
+            "contracts": len(dataset), "validation": trained[2],
+            "trained_at": time.time(), "simulation": True}
+        _kalshi_retry_at = time.time() + 86400
+    except Exception:
+        logging.exception("Kalshi experimental training failed")
+        _kalshi_training_state = {"status": "training_error", "simulation": True,
+                                  "retry_after_seconds": 300}
+        _kalshi_retry_at = time.time() + 300
 
 
 @router.get("/kalshi-training")
 async def kalshi_training():
     global _kalshi_training_task
-
-    if _kalshi_training_task is None:
-        _kalshi_training_task = asyncio.create_task(
-            run_kalshi_training()
-        )
-
+    if ((_kalshi_training_task is None or _kalshi_training_task.done())
+            and time.time() >= _kalshi_retry_at):
+        _kalshi_training_task = asyncio.create_task(run_kalshi_training())
     return _kalshi_training_state
-_prediction_lock = asyncio.Lock()
-_prediction_cache = None
-_prediction_next = 0.0
+
 
 @router.get("/kalshi-prediction")
 async def kalshi_prediction():
@@ -333,100 +388,62 @@ async def kalshi_prediction():
         _prediction_next = now + 15
         result = await _compute_kalshi_prediction()
         if result.get("status") == "ok":
-            from datetime import datetime
-            expires = datetime.fromisoformat(result["close_time"].replace("Z", "+00:00")).timestamp()
+            expires = result["due"]
             if time.time() < expires:
                 _prediction_cache = {"expires": expires, "response": result}
             else:
                 return {"status": "waiting_market"}
-        elif result.get("status") == "error" and "429" in result.get("message", ""):
+        elif result.get("status") == "rate_limited":
             _prediction_next = time.time() + 60
-            return {"status": "rate_limited", "retry_after_seconds": 60}
         return result
 
+
 async def _compute_kalshi_prediction():
-    from datetime import datetime
-    import time
     import httpx
-    import pandas as pd
     from backend.btcmarket.hybrid_model import (
-        KALSHI_API,
-        fetch_kalshi_candles,
-        kalshi_features
+        fetch_kalshi_candles, market_window, first_minute_features, predict_kalshi
     )
-
-    if _kalshi_trained_model is None:
-        await kalshi_training()
-        return _kalshi_training_state
-
     try:
         market = await kalshi_poll.get_current_market()
-        markets = [market] if market else []
-
+        if not market or not market.get("ticker"):
+            return {"status": "waiting_market"}
+        window = market_window(market)
+        if window is None:
+            return {"status": "waiting_market"}
+        start, end, strike = window
         now = time.time()
-
-        for market in markets:
-            start = datetime.fromisoformat(
-                market["open_time"].replace("Z", "+00:00")
-            ).timestamp()
-
-            end = datetime.fromisoformat(
-                market["close_time"].replace("Z", "+00:00")
-            ).timestamp()
-
-            if not start <= now < end:
-                continue
-
-            if end - start != 900:
-                continue
-
-            if now < start + 60:
-                return {"status": "waiting_first_candle"}
-
-            candles = await fetch_kalshi_candles(
-                market["ticker"], start, start + 60
-            )
-
-            for candle in candles:
-                if candle.get("end_period_ts") != start + 60:
-                    continue
-
-                features = kalshi_features(candle)
-
-                if features is None:
-                    continue
-
-                models, weights, report = _kalshi_trained_model
-
-                X = pd.DataFrame([features])
-
-                p = float(sum(
-                    w * m.predict_proba(X)[0, 1]
-                    for w, m in zip(weights, models)
-                ))
-
-                return {
-                    "status": "ok",
-                    "source": "kalshi",
-                    "ticker": market["ticker"],
-                    "prediction": {
-                        "up": round(p * 100, 2),
-                        "down": round((1-p) * 100, 2)
-                    },
-                    "validation": report,
-                    "close_time": market["close_time"],
-                    "reference_price": market.get("floor_strike"),
-                    "generated_at": time.time(),
-                    "simulation": True,
-                    "experimental": True
-                }
-
+        if not start <= now < end:
+            return {"status": "waiting_market"}
+        saved = _kalshi_saved(market["ticker"])
+        if saved is not None:
+            return saved
+        await kalshi_training()
+        if _kalshi_trained_model is None:
+            return _kalshi_training_state
+        if now < start + 60:
+            return {"status": "waiting_first_candle"}
+        if now >= start + 120:
+            return {"status": "waiting_next_contract"}
+        candles = await fetch_kalshi_candles(market["ticker"], start, start + 60)
+        features = first_minute_features(market, candles)
+        if features is None:
             return {"status": "waiting_features"}
-
-        return {"status": "waiting_market"}
-
-    except Exception as exc:
-        return {
-            "status": "error",
-            "message": str(exc)
-        }
+        models, weights, report = _kalshi_trained_model
+        prediction = await asyncio.to_thread(predict_kalshi, models, weights, features)
+        generated_at = time.time()
+        if prediction is None or generated_at >= start + 120:
+            return {"status": "waiting_features"}
+        response = {"status": "ok", "source": "kalshi", "ticker": market["ticker"],
+            "prediction": prediction, "validation": report, "close_time": market["close_time"],
+            "reference_price": strike, "reference_time": start + 60, "due": end,
+            "generated_at": generated_at, "market_midpoint": features["midpoint"],
+            "simulation": True, "experimental": True, "target": "official_kalshi_yes_no"}
+        return _kalshi_save(response, end)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 429:
+            return {"status": "rate_limited", "retry_after_seconds": 60}
+        logging.exception("Kalshi market request failed")
+        return {"status": "error"}
+    except Exception:
+        logging.exception("Kalshi experimental prediction failed")
+        return {"status": "error"}

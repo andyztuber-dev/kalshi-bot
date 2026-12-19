@@ -99,3 +99,46 @@ export async function fetchKalshiCandles(range: '1h' | '1d' | '1w' | '1m' = '1d'
   const { data } = await api.get<BtcCandle[]>('/btc/kalshi-candles', { params: { range } })
   return data
 }
+
+
+export type HybridValidation = {
+  accuracy: number
+  samples: number
+  brier_score: number
+  log_loss: number
+  market_baseline_brier?: number
+  market_baseline_accuracy?: number
+  train_samples?: number
+  validation_samples?: number
+}
+export type HybridPrediction = {
+  status: string
+  ticker?: string
+  prediction?: { up: number; down: number }
+  validation?: HybridValidation
+  due?: number
+  contracts?: number
+  reference_price?: number
+}
+export type PredictionHistory = {
+  total: number
+  correct: number
+  incorrect: number
+  pending: number
+  history: {
+    ticker: string
+    due: number
+    outcome: string
+    final_price?: number | null
+    official_result?: string | null
+    response: { reference_price: number; prediction: { up: number; down: number } }
+  }[]
+}
+export async function fetchHybridPrediction(source: 'kalshi' | 'coinbase'): Promise<HybridPrediction> {
+  const { data } = await api.get<HybridPrediction>(source === 'kalshi' ? '/btc/kalshi-prediction' : '/btc/hybrid')
+  return data
+}
+export async function fetchPredictionHistory(source: 'kalshi' | 'coinbase'): Promise<PredictionHistory> {
+  const { data } = await api.get<PredictionHistory>(source === 'kalshi' ? '/btc/kalshi-prediction-history' : '/btc/hybrid-history')
+  return data
+}
