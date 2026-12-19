@@ -273,7 +273,7 @@ function HybridHistory({source}: {source: 'kalshi' | 'coinbase'}) {
     <div className="font-bold">Resultados registrados · {kalshi?'Kalshi (liquidación oficial)':'Coinbase (dirección BTC 15 min)'}</div>
     <div>Total: {data.total} · Aciertos: {data.correct} · Errores: {data.incorrect} · Pendientes: {data.pending}</div>
     <div>Precisión en vivo: {settled?(100*data.correct/settled).toFixed(2)+'% ('+settled+' resueltos)':'Sin resultados'}</div>
-    <div className="max-h-64 overflow-auto">{data.history.map(r=><div key={r.ticker} className="border-t border-neutral-800 py-2 text-xs">{new Date(r.due*1000).toLocaleString()} · {kalshi?r.ticker+' · ':''}{r.response.prediction.up>=50?(kalshi?'YES':'Alcista'):(kalshi?'NO':'Bajista')} · {kalshi?'Resultado oficial: '+(r.official_result?.toUpperCase()??'pendiente'):usd(r.response.reference_price)+' → '+usd(r.final_price)} · {r.outcome==='correct'?'Acierto':r.outcome==='incorrect'?'Error':'Pendiente'}</div>)}</div>
+    <div className="max-h-64 overflow-auto">{data.history.map(r=><div key={r.ticker} className="border-t border-neutral-800 py-2 text-xs">{new Date(r.due*1000).toLocaleString()} · {kalshi?r.ticker+' · '+(r.response.method==='market_reference'?'Mercado · ':'Híbrido · '):''}{r.response.prediction.up>=50?(kalshi?'YES':'Alcista'):(kalshi?'NO':'Bajista')} · {kalshi?'Resultado oficial: '+(r.official_result?.toUpperCase()??'pendiente'):usd(r.response.reference_price)+' → '+usd(r.final_price)} · {r.outcome==='correct'?'Acierto':r.outcome==='incorrect'?'Error':'Pendiente'}</div>)}</div>
   </div>
 }
 
@@ -295,6 +295,8 @@ function ValidationMetrics({model}: {model: HybridPrediction}) {
   return <div className="mt-3 text-sm space-y-1">
     <div>Precisión fuera de muestra: {(v.accuracy*100).toFixed(2)}% · {v.samples} observaciones</div>
     <div className="text-xs text-neutral-300">Brier: {v.brier_score.toFixed(4)} · Log loss: {v.log_loss.toFixed(4)} (menor es mejor)</div>
+    {v.hybrid_accuracy !== undefined && <div className="text-xs text-neutral-300">Híbrido: {(v.hybrid_accuracy*100).toFixed(2)}% · Brier {v.hybrid_brier?.toFixed(4)}</div>}
+    {v.hybrid_beats_market_on_test === false && <div className="text-xs text-yellow-400">El híbrido no superó al mercado en la prueba fuera de muestra.</div>}
     {v.market_baseline_brier !== undefined && <div className="text-xs text-neutral-300">Referencia del mercado: Brier {v.market_baseline_brier.toFixed(4)} · Aciertos {v.market_baseline_accuracy === undefined ? '—' : (100*v.market_baseline_accuracy).toFixed(2)+'%'}</div>}
     {v.train_samples !== undefined && <div className="text-xs text-neutral-400">Entrenamiento: {v.train_samples} · Validación: {v.validation_samples} · Prueba cronológica: {v.samples}</div>}
   </div>
@@ -367,6 +369,7 @@ export function BtcMarketView() {
          (hybrid.due??0)>Date.now()/1000 &&
          hybrid?.ticker === marketData?.market?.ticker ? (
           <>
+            <div className="mt-3 text-xs text-neutral-300">{hybrid.method==='market_reference'?'Referencia del mercado (seleccionada en validación; no es un pronóstico IA)':'Predicción experimental del híbrido (seleccionada en validación)'}</div>
             <div className="grid grid-cols-2 gap-3 mt-3">
               <div className="rounded bg-green-950 p-3">
                 <div className="text-green-400">YES</div>
@@ -381,12 +384,11 @@ export function BtcMarketView() {
                 </div>
               </div>
             </div>
+            {hybrid.hybrid_prediction && hybrid.method==='market_reference' && <div className="text-xs text-neutral-400 mt-2">Modelo IA experimental: YES {hybrid.hybrid_prediction.up}% · NO {hybrid.hybrid_prediction.down}%</div>}
             <ValidationMetrics model={hybrid}/>
             <div className="text-xs text-neutral-400">Contrato: {hybrid.ticker} · Cierre: {new Date((hybrid.due??0)*1000).toLocaleTimeString()} · Strike: {usd(hybrid.reference_price)}</div>
             <div className="mt-2 text-xs text-yellow-400">
-              Modelo experimental entrenado con contratos de Kalshi.
-Prediccion YES/NO del contrato vigente.
-Sin ventaja predictiva demostrada.
+              Estimación del contrato vigente. Solo información: tú decides. Sin ventaja predictiva demostrada.
             </div>
           </>
         ) : (

@@ -258,35 +258,44 @@ def first_minute_features(market, candles):
 
 
 async def build_kalshi_dataset(limit=400):
+    """Download bounded batches, retaining ONLY each contract's first completed minute."""
     markets = await fetch_kalshi_history(limit)
-    records = []
+    eligible = []
     for market in markets:
         window = market_window(market)
         if window is None or market.get("result") not in ("yes", "no"):
             continue
         start, end, _ = window
         try:
-            candles = await fetch_kalshi_candles(market["ticker"], start, start + 60)
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 429:
-                raise  # retry later, not a silently incomplete dataset
-            if exc.response.status_code == 404:
-                continue
-            raise
-        features = first_minute_features(market, candles)
-        if features is not None:
-            settlement_ts = market.get("settlement_ts")
-            try:
-                settled_at = max(end, datetime.fromisoformat(settlement_ts.replace("Z", "+00:00")).timestamp())
-            except (AttributeError, ValueError):
-                # Do not assume that a result was available at close.
-                continue
-            records.append({
-                **features, "timestamp": start + 60, "close_ts": end,
-                "settled_at": settled_at, "ticker": market["ticker"],
-                "target": int(market["result"] == "yes"),
+            settled_at = max(end, datetime.fromisoformat(
+                market["settlement_ts"].replace("Z", "+00:00")).timestamp())
+        except (KeyError, AttributeError, TypeError, ValueError):
+            continue  # cannot establish when the label was available
+        eligible.append((market, start, end, settled_at))
+    eligible.sort(key=lambda row: row[1])
+    records = []
+    async with httpx.AsyncClient(timeout=60) as client:
+        for offset in range(0, len(eligible), 20):
+            group = eligible[offset:offset + 20]
+            response = await client.get(f"{KALSHI_API}/markets/candlesticks", params={
+                "market_tickers": ",".join(row[0]["ticker"] for row in group),
+                "start_ts": min(row[1] for row in group),
+                "end_ts": max(row[1] + 60 for row in group),
+                "period_interval": 1,
+                "include_latest_before_start": "false",
             })
-        await asyncio.sleep(0.4)
+            response.raise_for_status()
+            candles_by_ticker = {item["market_ticker"]: item["candlesticks"]
+                                 for item in response.json()["markets"]}
+            for market, start, end, settled_at in group:
+                features = first_minute_features(market, candles_by_ticker.get(market["ticker"], []))
+                if features is not None:
+                    records.append({
+                        **features, "timestamp": start + 60, "close_ts": end,
+                        "settled_at": settled_at, "ticker": market["ticker"],
+                        "target": int(market["result"] == "yes"),
+                    })
+            await asyncio.sleep(1)
     return pd.DataFrame(records)
 
 
@@ -368,33 +377,39 @@ def train_kalshi_model(dataset):
     weights = 1 / np.maximum(losses, 0.001)
     weights /= weights.sum()
 
-    p = sum(
-        w * m.predict_proba(X_test)[:, 1]
-        for w, m in zip(weights, models)
-    )
+    hybrid_val = sum(w * m.predict_proba(X_val)[:, 1] for w, m in zip(weights, models))
+    hybrid_test = sum(w * m.predict_proba(X_test)[:, 1] for w, m in zip(weights, models))
+    market_val = X_val["midpoint"].to_numpy()
+    market_test = X_test["midpoint"].to_numpy()
+    # Choose the source BEFORE examining the held-out test. A quoted market
+    # midpoint is a reference probability, not an independently trained model.
+    validation_hybrid_brier = float(brier_score_loss(y_val, hybrid_val))
+    validation_market_brier = float(brier_score_loss(y_val, market_val))
+    selected_method = "hybrid" if validation_hybrid_brier < validation_market_brier else "market_reference"
+    p = hybrid_test if selected_method == "hybrid" else market_test
+    hybrid_brier = float(brier_score_loss(y_test, hybrid_test))
+    market_brier = float(brier_score_loss(y_test, market_test))
 
     report = {
         "source": "kalshi",
-        "accuracy": float(accuracy_score(
-            y_test, p >= 0.5
-        )),
-        "brier_score": float(brier_score_loss(
-            y_test, p
-        )),
+        "accuracy": float(accuracy_score(y_test, p >= 0.5)),
+        "brier_score": float(brier_score_loss(y_test, p)),
         "samples": len(p),
         "train_samples": len(train),
         "validation_samples": len(validation),
         "log_loss": float(log_loss(y_test, p, labels=[0, 1])),
-        "market_baseline_accuracy": float(accuracy_score(y_test, X_test["midpoint"] >= 0.5)),
+        "selected_method": selected_method,
+        "hybrid_accuracy": float(accuracy_score(y_test, hybrid_test >= 0.5)),
+        "hybrid_brier": hybrid_brier,
+        "market_baseline_accuracy": float(accuracy_score(y_test, market_test >= 0.5)),
+        "market_baseline_brier": market_brier,
+        "validation_hybrid_brier": validation_hybrid_brier,
+        "validation_market_brier": validation_market_brier,
+        "hybrid_beats_market_on_test": hybrid_brier < market_brier,
         "test_start": int(test.iloc[0]["timestamp"]),
         "test_end": int(test.iloc[-1]["timestamp"]),
         "target": "official_kalshi_yes_no",
         "weights": weights.tolist(),
-        "market_baseline_brier": float(
-            brier_score_loss(
-                y_test, X_test["midpoint"]
-            )
-        )
     }
 
     return models, weights, report

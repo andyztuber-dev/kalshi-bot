@@ -429,12 +429,17 @@ async def _compute_kalshi_prediction():
         if features is None:
             return {"status": "waiting_features"}
         models, weights, report = _kalshi_trained_model
-        prediction = await asyncio.to_thread(predict_kalshi, models, weights, features)
+        hybrid_prediction = await asyncio.to_thread(predict_kalshi, models, weights, features)
+        method = report["selected_method"]
+        midpoint = float(features["midpoint"])
+        prediction = (hybrid_prediction if method == "hybrid" else
+                      {"up": round(midpoint * 100, 2), "down": round((1-midpoint) * 100, 2)})
         generated_at = time.time()
         if prediction is None or generated_at >= start + 120:
             return {"status": "waiting_features"}
         response = {"status": "ok", "source": "kalshi", "ticker": market["ticker"],
-            "prediction": prediction, "validation": report, "close_time": market["close_time"],
+            "prediction": prediction, "method": method, "hybrid_prediction": hybrid_prediction,
+            "validation": report, "close_time": market["close_time"],
             "reference_price": strike, "reference_time": start + 60, "due": end,
             "generated_at": generated_at, "market_midpoint": features["midpoint"],
             "simulation": True, "experimental": True, "target": "official_kalshi_yes_no"}

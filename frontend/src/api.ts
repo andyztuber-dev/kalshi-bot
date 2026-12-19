@@ -106,6 +106,10 @@ export type HybridValidation = {
   samples: number
   brier_score: number
   log_loss: number
+  selected_method?: string
+  hybrid_accuracy?: number
+  hybrid_brier?: number
+  hybrid_beats_market_on_test?: boolean
   market_baseline_brier?: number
   market_baseline_accuracy?: number
   train_samples?: number
@@ -116,6 +120,8 @@ export type HybridPrediction = {
   ticker?: string
   prediction?: { up: number; down: number }
   validation?: HybridValidation
+  method?: string
+  hybrid_prediction?: { up: number; down: number }
   due?: number
   contracts?: number
   reference_price?: number
@@ -131,7 +137,7 @@ export type PredictionHistory = {
     outcome: string
     final_price?: number | null
     official_result?: string | null
-    response: { reference_price: number; prediction: { up: number; down: number } }
+    response: { method?: string; reference_price: number; prediction: { up: number; down: number } }
   }[]
 }
 export async function fetchHybridPrediction(source: 'kalshi' | 'coinbase'): Promise<HybridPrediction> {

@@ -1,11 +1,13 @@
 """Offline regression tests; no API credentials, network, or order placement."""
 import unittest
+from unittest.mock import AsyncMock, patch
+import httpx
 from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 from backend.btcmarket.hybrid_model import (
     KALSHI_FEATURES, first_minute_features, chronological_partitions,
-    train_kalshi_model, predict_kalshi,
+    train_kalshi_model, predict_kalshi, build_kalshi_dataset,
 )
 
 def iso(ts):
@@ -56,6 +58,27 @@ class HybridTests(unittest.TestCase):
         self.assertAlmostEqual(prediction["up"]+prediction["down"],100)
         self.assertIsNone(predict_kalshi(models,weights,{}))
         self.assertTrue(np.isfinite(report["log_loss"]))
+
+class BatchHistoryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_batch_is_keyed_by_ticker_and_ignores_late_candles(self):
+        market = {"ticker":"T1", "open_time":iso(900), "close_time":iso(1800),
+                  "floor_strike":99000, "result":"yes", "settlement_ts":iso(1810)}
+        candle = {"end_period_ts":960, "yes_bid":{"close_dollars":".4"},
+                  "yes_ask":{"close_dollars":".5"}, "price":{"close_dollars":".45"},
+                  "volume_fp":"2", "open_interest_fp":"10"}
+        fake = httpx.Response(200, json={"markets":[
+            {"market_ticker":"OTHER","candlesticks":[candle]},
+            {"market_ticker":"T1","candlesticks":[dict(candle,end_period_ts=1800),candle]}
+        ]}, request=httpx.Request("GET","https://external-api.kalshi.com"))
+        with patch("backend.btcmarket.hybrid_model.fetch_kalshi_history", AsyncMock(return_value=[market])), \
+             patch("httpx.AsyncClient.get", AsyncMock(return_value=fake)) as get, \
+             patch("backend.btcmarket.hybrid_model.asyncio.sleep", AsyncMock()):
+            data = await build_kalshi_dataset(1)
+        self.assertEqual(len(data),1)
+        self.assertEqual(data.iloc[0]["ticker"],"T1")
+        self.assertEqual(data.iloc[0]["target"],1)
+        self.assertEqual(data.iloc[0]["timestamp"],960)
+        self.assertEqual(get.call_args.kwargs["params"]["market_tickers"],"T1")
 
 if __name__ == "__main__":
     unittest.main()
