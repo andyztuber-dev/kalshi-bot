@@ -162,9 +162,7 @@ async def get_hybrid():
                 _hybrid_model is None
                 or now - _hybrid_trained_at > 86400
             ):
-                rows = await candles_mod.get_candles(
-                    "1m", "1w"
-                )
+                rows = candles_mod.get_cached_candles(60, timedelta(days=30))
 
                 closed = [
                     c for c in rows
