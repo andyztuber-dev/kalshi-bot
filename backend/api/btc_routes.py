@@ -92,6 +92,8 @@ import logging
 _hybrid_lock = asyncio.Lock()
 _hybrid_model = None
 _hybrid_trained_at = 0
+_flow_model = None
+_flow_report = None
 from sqlalchemy import Table, Column, String, Float, JSON, MetaData, select, update
 from backend.models.database import engine, SessionLocal
 
@@ -142,8 +144,43 @@ async def hybrid_history():
 
 _hybrid_training_lock = asyncio.Lock()
 
+def _flow_vector(p):
+    import math
+    values = [p["base_prediction"]["up"]/100 if "base_prediction" in p else p["prediction"]["up"]/100]
+    for window in ("60", "300", "900"):
+        flow = p.get("research_flow", {}).get(window) or {}
+        values.extend(flow.get(k) for k in ("imbalance", "cvd", "volume", "trades"))
+    formulas = p.get("research_formulas", {})
+    values.extend(formulas.get(k) for k in ("microprice_offset", "dom_top_imbalance", "ofi_sampled", "hawkes_buy_kernel_5", "hawkes_sell_kernel_5", "hawkes_buy_kernel_30", "hawkes_sell_kernel_30", "hawkes_buy_kernel_60", "hawkes_sell_kernel_60"))
+    return [float(v) if v is not None and math.isfinite(float(v)) else float("nan") for v in values]
+
+def _train_flow_overlay():
+    import numpy as np
+    from sklearn.impute import SimpleImputer
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.metrics import brier_score_loss
+    _hybrid_table()
+    with SessionLocal() as db:
+        rows = db.execute(select(_hybrid_log).where(_hybrid_log.c.outcome.in_(["correct","incorrect"])).order_by(_hybrid_log.c.due)).mappings().all()
+    rows = [r for r in rows if r["response"].get("research_formulas") and r["response"].get("target")=="coinbase_direction_fixed_15m" and r["final_price"] is not None]
+    if len(rows)<400:
+        return None, {"status":"collecting", "samples":len(rows), "minimum":400}
+    X = np.array([_flow_vector(r["response"]) for r in rows])
+    y = np.array([int(r["final_price"]>r["response"]["reference_price"]) for r in rows])
+    a,b=int(len(y)*.7),int(len(y)*.85)
+    model=make_pipeline(SimpleImputer(strategy="median",add_indicator=True),StandardScaler(),LogisticRegression(C=.1,max_iter=2000))
+    model.fit(X[:a-1],y[:a-1])
+    scores={}
+    for name, sl in (("validation",slice(a,b-1)),("test",slice(b,None))):
+        scores[name+"_overlay"]=float(brier_score_loss(y[sl],model.predict_proba(X[sl])[:,1]))
+        scores[name+"_base"]=float(brier_score_loss(y[sl],X[sl,0]))
+    accepted=all(scores[k+"_overlay"]<min(scores[k+"_base"],.25) for k in ("validation","test"))
+    return (model if accepted else None), {"status":"accepted" if accepted else "rejected","samples":len(rows),**scores}
+
 async def prepare_hybrid():
-    global _hybrid_model, _hybrid_trained_at
+    global _hybrid_model, _hybrid_trained_at, _flow_model, _flow_report
     if _hybrid_training_lock.locked():
         return
     if _hybrid_model is not None and time.time()-_hybrid_trained_at < 86400:
@@ -159,6 +196,7 @@ async def prepare_hybrid():
             trained = await asyncio.to_thread(hybrid_model.train_model, closed)
             _hybrid_model = trained
             _hybrid_trained_at = time.time()
+            _flow_model, _flow_report = await asyncio.to_thread(_train_flow_overlay)
             logging.info("BTC hybrid background training ready: %s candles", len(closed))
         except Exception:
             logging.exception("BTC hybrid background training failed")
@@ -233,6 +271,13 @@ async def get_hybrid():
                 "target": "coinbase_direction_fixed_15m"
             }
 
+            response["base_prediction"] = dict(result)
+            response["flow_validation"] = _flow_report
+            if _flow_model is not None:
+                probability = float(_flow_model.predict_proba([_flow_vector(response)])[0,1])
+                response["prediction"] = {**result, "up": round(probability*100,2), "down": round((1-probability)*100,2)}
+            if time.time() >= reference+60:
+                return {"status":"waiting_data"}
             try:
                 _save_hybrid(response, response["due"])
             except IntegrityError:
