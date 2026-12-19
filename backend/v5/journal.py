@@ -1,0 +1,193 @@
+"""Local experiment journal. Exactly one pre-close snapshot per UTC window."""
+import json
+import math
+import sqlite3
+from collections import Counter
+from datetime import datetime, timezone
+
+from . import BOOK_TARGET, GOAL, STEP
+
+NAMES = ("base","v5","cat","mix","depth")
+
+
+def init(path, now):
+    db = sqlite3.connect(path,timeout=10)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA journal_mode=WAL")
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS experiment(first INTEGER PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS calls(
+            t INTEGER PRIMARY KEY CHECK(t % 900=0),
+            made REAL NOT NULL CHECK(made>=t AND made<t+60),
+            data TEXT NOT NULL, book BLOB, base REAL,
+            final REAL, checked REAL, paired INTEGER UNIQUE);
+        CREATE TABLE IF NOT EXISTS quarters(t INTEGER PRIMARY KEY,
+            o REAL, h REAL, l REAL, c REAL, v REAL);
+    """)
+    if not db.execute("SELECT first FROM experiment").fetchone():
+        start = int(now//STEP)*STEP
+        db.execute("INSERT INTO experiment VALUES (?)",(start if now-start<60 else start+STEP,))
+    db.commit()
+    return db
+
+
+def side(prob):
+    return "SUBE" if prob>=.5 else "BAJA"
+
+
+def outcome(data, price):
+    return "SUBE" if price>data["reference"] else "BAJA"
+
+
+def evidence(db, data, cutoff):
+    # Only past predictions with a known result at forecast time.
+    hits = n = 0
+    for row in db.execute("SELECT data,final FROM calls WHERE checked<=? AND t+900<=?",(cutoff,cutoff)):
+        other = json.loads(row["data"])
+        if other["group"]!=data["group"] or side(data["v5"])!=side(other["v5"]):
+            continue
+        n += 1
+        hits += int(side(other["v5"])==outcome(other,row["final"]))
+    result = {"n":n,"hits":hits,"level":"collecting"}
+    if n:
+        p = hits/n
+        denom = 1+1.96**2/n
+        mid = (p+1.96**2/(2*n))/denom
+        rad = 1.96*math.sqrt((p*(1-p)+1.96**2/(4*n))/n)/denom
+        result.update(low=max(0,mid-rad),high=min(1,mid+rad))
+        if n>=100:
+            result["level"] = "positive" if mid-rad>.5 else "uncertain"
+    return result
+
+
+def save(db,t,made,data,book=None):
+    if (t%STEP or not t<=made<t+60 or t<db.execute("SELECT first FROM experiment").fetchone()[0]
+            or data["fitted"]>t or not math.isfinite(data["reference"]) or data["reference"]<=0):
+        return False
+    if "v5" not in data or any(not 0<=data[k]<=1 for k in NAMES if k in data):
+        return False
+    with db:
+        row = db.execute("INSERT INTO calls(t,made,data,book) VALUES(?,?,?,?) ON CONFLICT(t) DO NOTHING",
+                         (t,made,json.dumps(data,allow_nan=False),book))
+        return row.rowcount==1
+
+
+def check_base(payload,t,reference):
+    if not payload:
+        return None
+    try:
+        p = json.loads(payload) if isinstance(payload,str) else payload
+        if (p["ticker"]!=f"BTCUSD-FIXED15M-{t}" or p["target"]!="coinbase_direction_fixed_15m"
+                or p["due"]!=t+STEP or p["reference_time"]!=t or not t<=p["generated_at"]<t+60
+                or p["reference_price"]!=reference):
+            return None
+        score = float(p["prediction"]["up"])/100
+        return score if 0<=score<=1 else None
+    except (TypeError,KeyError,ValueError):
+        return None
+
+
+def attach(db,t,payload):
+    r = db.execute("SELECT data FROM calls WHERE t=? AND base IS NULL",(t,)).fetchone()
+    if r:
+        base = check_base(payload,t,json.loads(r["data"])["reference"])
+        if base is not None:
+            with db:
+                db.execute("UPDATE calls SET base=? WHERE t=? AND base IS NULL",(base,t))
+                pair(db,t)
+
+
+def pair(db,t):
+    # Freeze membership of the first 500 as each genuine pair becomes available.
+    db.execute("""UPDATE calls SET paired=(SELECT COALESCE(MAX(paired),0)+1 FROM calls)
+                  WHERE t=? AND final IS NOT NULL AND base IS NOT NULL AND paired IS NULL""",(t,))
+
+
+def settle(db,t,price,now):
+    if now<t+STEP or not math.isfinite(price) or price<=0:
+        return
+    with db:
+        db.execute("UPDATE calls SET final=?, checked=? WHERE t=? AND final IS NULL",(price,now,t))
+        pair(db,t)
+
+
+def summarize(db,now):
+    current = int(now//STEP)*STEP
+    first = db.execute("SELECT first FROM experiment").fetchone()[0]
+    stats = {name:Counter(hits=0,n=0,up=0,up_hits=0,down=0,down_hits=0,base_hits=0)
+             for name in NAMES}
+    paired = pending = books = unmatched = total = only_v5 = only_base = 0
+    recent = []
+    live = None
+    for row in db.execute("SELECT t,made,data,base,final,paired,book IS NOT NULL AS depth FROM calls ORDER BY t DESC"):
+        total += 1
+        t = row["t"]
+        data = json.loads(row["data"])
+        scores = {k:data[k] for k in NAMES if k in data}
+        if row["base"] is not None:
+            scores["base"] = row["base"]
+        actual = None if row["final"] is None else outcome(data,row["final"])
+        if actual is not None:
+            books += row["depth"]
+        if actual is None:
+            pending += 1
+        elif row["paired"] is None:
+            unmatched += 1
+        else:
+            paired += 1
+            # Primary comparison is locked. Depth, a later experiment, has its own cohort.
+            for name,score in scores.items():
+                if name!="depth" and row["paired"]>GOAL:
+                    continue
+                s = stats[name]
+                right = int(side(score)==actual)
+                base_ok = int(side(scores["base"])==actual)
+                key = "up" if score>=.5 else "down"
+                s["n"] += 1
+                s["hits"] += right
+                s["base_hits"] += base_ok
+                s[key] += 1
+                s[key+"_hits"] += right
+                if name=="v5":
+                    only_v5 += int(right and not base_ok)
+                    only_base += int(base_ok and not right)
+        if len(recent)<20 or t==current:
+            item = dict(start=t, end=t+STEP, made=row["made"], reference=data["reference"],
+                        final=row["final"],actual=actual, directions={k:side(v) for k,v in scores.items()},
+                        number=row["paired"])
+            if t==current:
+                live = dict(item, group=data["group"],evidence=data["evidence"],
+                            regime=data["regime"], momentum=data["momentum"],
+                            cat_vote=side(data["tree_cat"]),light_vote=side(data["tree_light"]))
+            recent.append(item)
+    eligible = max(0,(current-first)//STEP + int(now-current>=60 or live is not None))
+    return dict(simulation=True,source="Coinbase BTC-USD", first=first, goal=GOAL,
+                pairs=min(GOAL,paired), completed=paired>=GOAL, pending=pending,
+                missing=max(0,eligible-total), unmatched=unmatched, total=total,
+                book_count=books,book_target=BOOK_TARGET, live=live, history=recent,
+                v5_only=only_v5,base_only=only_base, stats=stats)
+
+
+def read_candles(engine,start,cutoff):
+    """Only SELECT on the existing Coinbase cache. No model, broker or bot imports."""
+    from sqlalchemy import text
+    dates = [datetime.fromtimestamp(t,timezone.utc).replace(tzinfo=None) for t in [start,cutoff]]
+    with engine.connect() as conn:
+        rows = conn.execute(text("""SELECT open_time,open,high,low,close,volume FROM btc_candles
+                 WHERE granularity_seconds=60 AND open_time>=:a AND open_time<:b AND volume>0
+                 ORDER BY open_time,id"""),dict(a=dates[0],b=dates[1]))
+        result = []
+        for dt,*values in rows:
+            if isinstance(dt,str):
+                dt = datetime.fromisoformat(dt)
+            stamp = int(dt.replace(tzinfo=timezone.utc).timestamp())
+            if start<=stamp<cutoff:
+                result.append((stamp,*values))
+        return result
+
+
+def read_base(engine,t):
+    from sqlalchemy import text
+    with engine.connect() as conn:
+        return conn.execute(text("SELECT response FROM btc_hybrid_predictions WHERE ticker=:ticker"),
+                            {"ticker":f"BTCUSD-FIXED15M-{t}"}).scalar()

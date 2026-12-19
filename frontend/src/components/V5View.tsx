@@ -1,0 +1,123 @@
+import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import './v5.css'
+
+type Model = 'base' | 'v5' | 'cat' | 'mix' | 'depth'
+type Side = 'SUBE' | 'BAJA'
+type Result = { start:number, end:number, made:number, reference:number, final:number|null,
+  directions:Partial<Record<Model,Side>>, actual:Side|null, number:number|null }
+type Live = Result & { regime:number, momentum:number, cat_vote:Side, light_vote:Side,
+  group:'disagree'|'close'|'clear',
+  evidence:{n:number,hits:number,level:'positive'|'uncertain'|'collecting',low?:number,high?:number} }
+type Score = {hits:number,n:number,base_hits:number,up:number,down:number,up_hits:number,down_hits:number}
+type Dashboard = {
+  server_at:number, updated:number, status:'ok'|'starting'|'stale', first:number,
+  training:string,training_n?:number,annual:string,annual_n?:number,depth:string,
+  goal:number,pairs:number,pending:number,missing:number,unmatched:number,completed:boolean,
+  book_count:number,book_target:number,depth_samples:number,latest_book:number|null,
+  live:Live|null,history:Result[],stats:Record<Model,Score>,issues:string[],
+  v5_only:number,base_only:number
+}
+const names:Record<Model,string> = {base:'Híbrido actual',v5:'V5',cat:'CatBoost',mix:'30 y 365 días',depth:'DeepLOB'}
+const models = Object.keys(names) as Model[]
+const clock = (ts:number, seconds=false) => new Date(ts*1000).toLocaleTimeString('es-US',
+  {hour:'2-digit',minute:'2-digit',...(seconds?{second:'2-digit'}:{}),hour12:true})
+const dollars = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'})
+const percent = (k:number,n:number) => n ? (100*k/n).toFixed(2).replace('.',',')+' %' : '—'
+const count = (n:number) => n.toLocaleString('es-ES')
+const fmt = (secs:number) => [Math.floor(secs/60),secs%60].map(n=>String(n).padStart(2,'0')).join(':')
+const get = async ():Promise<Dashboard> => {
+  const r=await fetch('/api/v5/status',{cache:'no-store'})
+  if(!r.ok) throw new Error('Status unavailable')
+  return r.json()
+}
+function Signal({value}:{value?:Side|null}) {
+  return <span className={value==='SUBE'?'rise':value==='BAJA'?'fall':'muted'}>{value==='SUBE'?'↑ SUBE':value==='BAJA'?'↓ BAJA':'—'}</span>
+}
+function Confidence({live}:{live:Live}) {
+  const e=live.evidence
+  return <>
+    <h3>Confianza de la señal</h3>
+    <strong>{e.level==='collecting'?'En evaluación':e.level==='positive'?'Respaldo histórico favorable':'Sin ventaja clara'}</strong>
+    <p>{live.group==='disagree'?'Los modelos discrepan.':live.group==='clear'?'Ambos coinciden.':'Coinciden con poco margen.'} {e.n>0?
+      <>{e.hits} de {e.n} señales previas de igual dirección y grupo acertaron. Intervalo del 95 % de {percent(e.low!,1)} a {percent(e.high!,1)}.</>:
+      'Aún no hay resultados previos de este grupo.'}</p>
+    <p>Se necesitan 100 casos similares para valorar el respaldo. Es una medida del historial, no una garantía.</p>
+  </>
+}
+export default function V5View(){
+  const {data:d,isError,dataUpdatedAt}=useQuery({queryKey:['coinbase-v5'],queryFn:get,refetchInterval:5000,
+    refetchOnWindowFocus:'always',retry:1,staleTime:0})
+  const [tick,setTick]=useState(Date.now())
+  useEffect(()=>{const id=window.setInterval(()=>setTick(Date.now()),1000);return ()=>clearInterval(id)},[])
+  if(!d||d.status==='starting') return <main className="v5"><article>{isError?'Sin conexión. Reintentando…':'Preparando el experimento V5…'}</article></main>
+  const now=d.server_at+Math.max(0,tick-dataUpdatedAt)/1000
+  const stale=isError||d.status!=='ok'||now-d.updated>25
+  const live=!stale&&d.live&&d.live.start<=now&&d.live.end>now?d.live:null
+  const start=Math.floor(now/900)*900
+  const next=Math.max(start+900,d.first)
+  const waiting=!stale&&now>=d.first&&now-start<60
+  const status=stale?'Datos atrasados':d.training==='ready'||d.training==='refresh'?'En seguimiento':'Preparando datos'
+  const bookStatus=d.depth==='trial'?'En prueba independiente':d.depth==='training'?'Entrenando':d.depth==='validation'?'Sin mejora en validación':'Recopilando profundidad'
+  const issues:Record<string,string>={signal:'señal',training:'entrenamiento',annual:'historial anual',book:'libro de órdenes',
+    results:'cierres',baseline:'híbrido actual',depth:'DeepLOB',status:'estado'}
+  return <main className="v5"><div className="v5inner">
+    <div className="v5head"><div><small>COINBASE · BTC/USD · 15 MIN</small><h1>Comparación V5</h1></div>
+      <span className={'v5pill '+(stale?'warn':'')}>{status}</span></div>
+    {d.issues.length>0&&<p role="status" className="warn">Reintentando la conexión para {d.issues.map(k=>issues[k]||k).join(', ')}.</p>}
+    <div className="v5grid">
+      <article>
+        <div className="between"><h2>Predicción fija</h2><b>{stale?'—':fmt(Math.max(0,Math.ceil((live?.end??next)-now)))}</b></div>
+        {live?<><div className="v5big"><Signal value={live.directions.v5}/></div>
+          <p>{clock(live.start)} – {clock(live.end)} · {dollars.format(live.reference)}</p>
+          <div className="between"><span>CatBoost del V5</span><Signal value={live.cat_vote}/></div>
+          <div className="between"><span>LightGBM del V5</span><Signal value={live.light_vote}/></div>
+          <p>Volatilidad {live.regime>0?'alta':live.regime<0?'baja':'normal'} · {Math.abs(live.momentum)<.5?'Movimiento lateral':live.momentum>0?'Impulso alcista':'Impulso bajista'}</p>
+          <p>Guardada a las {clock(live.made,true)} · Se conserva hasta el cierre.</p></>:
+          <><strong>{stale?'Sin conexión reciente':waiting?'Comprobando la vela cerrada':'Esperando el próximo intervalo'}</strong>
+          <p>{stale?'Se oculta cualquier señal caducada.':waiting?'El cálculo solo se admite en el primer minuto.':'Próximo cálculo a las '+clock(next)}</p>
+          <p>Solo precios, volumen y profundidad de Coinbase. El modelo no genera señales para intervalos pasados.</p></>}
+      </article>
+      <article>
+        <div className="between"><h2>Prueba en paralelo</h2><b>{d.pairs} / {d.goal}</b></div>
+        <progress value={d.pairs} max={d.goal} aria-label="Intervalos comparables resueltos"/>
+        <strong>{d.completed?'Primer corte completado':'Comparando el híbrido y el V5'}</strong>
+        <p>Solo cuentan los cierres con la misma hora y referencia inicial. Al llegar a {d.goal} se conserva la comparación y ningún modelo se sustituye automáticamente.</p>
+        <div className="v5numbers">{[[d.pending,'Pendientes'],[d.missing,'Sin señal V5'],[d.unmatched,'Sin pareja']].map(([v,k])=>
+          <div key={k}><b>{v}</b><span>{k}</span></div>)}</div>
+      </article>
+    </div>
+    <article>
+      <h2>Resultados de Coinbase</h2>
+      <div className="v5table"><table><thead><tr><th>Motor</th><th>Señal</th><th>Aciertos</th><th>Precisión</th><th>Al decir sube</th><th>Al decir baja</th><th>Híbrido en esos casos</th></tr></thead>
+        <tbody>{models.map(k=>{const s=d.stats[k];return <tr key={k} className={k==='v5'?'focus':''}>
+          <td>{names[k]}</td><td><Signal value={live?.directions[k]}/></td><td>{s.hits} / {s.n}</td>
+          <td>{percent(s.hits,s.n)}</td><td>{s.up_hits} / {s.up}</td><td>{s.down_hits} / {s.down}</td>
+          <td>{k==='base'?'—':percent(s.base_hits,s.n)}</td></tr>})}</tbody>
+      </table></div>
+      <p>Solo el V5 acertó en {d.v5_only} casos. Solo el híbrido acertó en {d.base_only}. La igualdad de precio cuenta como baja.</p>
+    </article>
+    <div className="v5grid">
+      <article>{live?<Confidence live={live}/>:<><h3>Confianza de la señal</h3><p>Se calcula a partir de resultados anteriores de señales similares. Aparecerá con una señal vigente.</p></>}
+        <p>V5 · {d.training_n?count(d.training_n)+' intervalos de entrenamiento':'Preparando 30 días de historial'}</p>
+        <p>30 y 365 días · {d.annual==='ready'?'Modelo anual listo':count(d.annual_n??0)+' velas de 15 min recuperadas'}</p>
+      </article>
+      <article><h3>DeepLOB · Libro de órdenes</h3>
+        <strong>{bookStatus}</strong>
+        <p>{count(d.book_count)} / {count(d.book_target)} secuencias mínimas con cierre conocido.</p>
+        <p>Se toman 10 niveles por lado antes de cada intervalo. Una secuencia necesita 32 muestras recientes. DeepLOB solo emitirá su propia señal si supera la validación inicial.</p>
+        <p>{d.latest_book?'Última muestra a las '+clock(d.latest_book,true):'Muestreo durante los 3 min 30 s previos al inicio.'}</p>
+      </article>
+    </div>
+    <article><h2>Últimos intervalos</h2>
+      {d.history.length===0?<p>Aún no hay registros. El historial empieza con la primera señal nueva.</p>:
+        <div className="v5table"><table><thead><tr><th>Inicio local</th><th>V5</th><th>Híbrido</th><th>Resultado</th><th>Referencia</th><th>Cierre</th></tr></thead>
+        <tbody>{d.history.map(h=><tr key={h.start}>
+          <td>{new Date(h.start*1000).toLocaleDateString('es',{month:'short',day:'numeric'})} · {clock(h.start)}</td>
+          <td><Signal value={h.directions.v5}/></td><td><Signal value={h.directions.base}/></td>
+          <td>{h.actual?<Signal value={h.actual}/>:'Pendiente'}</td>
+          <td>{dollars.format(h.reference)}</td><td>{h.final==null?'—':dollars.format(h.final)}</td></tr>)}</tbody></table></div>}
+      <p>Solo simulación · Sin órdenes · Hora local · Última lectura a las {clock(d.updated,true)}</p>
+    </article>
+  </div></main>
+}

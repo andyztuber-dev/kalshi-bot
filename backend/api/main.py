@@ -28,6 +28,9 @@ app.add_middleware(
 from backend.api.btc_routes import router as btc_router
 app.include_router(btc_router)
 
+from backend.v5.routes import router as v5_router
+app.include_router(v5_router)
+
 
 # ---------------------------------------------------------------------------
 # WebSocket manager

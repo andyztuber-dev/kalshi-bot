@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, lazy, Suspense } from 'react'
 import { BtcMarketView } from './components/BtcMarketView'
 
 function GoldView() {
@@ -36,15 +36,24 @@ function GoldView() {
     </div>
   </main>
 }
+const V5View = lazy(() => import('./components/V5View'))
+
 function App() {
-  const [asset,setAsset]=useState<'BTC'|'ORO'>('BTC')
+  const [asset,setAsset]=useState<'BTC'|'ORO'|'V5'>(() => new URLSearchParams(location.search).get('asset') === 'v5' ? 'V5' : 'BTC')
   return (
     <div style={{display:'flex',flexDirection:'column',height:'100dvh',minWidth:0,background:'#0b111b',color:'#e7edf6'}}>
-      <header style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,padding:'12px 16px',borderBottom:'1px solid #263344',flexShrink:0}}>
-        <div style={{display:'flex',gap:8}}>{(['BTC','ORO'] as const).map(a=><button key={a} onClick={()=>setAsset(a)} style={{padding:'8px 14px',background:asset===a?'#29456b':'#131e2e',color:'#e7edf6',border:'1px solid #40536b',borderRadius:6}}>{a} / USD</button>)}</div>
+      <header style={{display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:8,padding:'12px 16px',borderBottom:'1px solid #263344',flexShrink:0}}>
+        <div style={{display:'flex',gap:8}}>{(['BTC','ORO','V5'] as const).map(a=><button key={a} aria-pressed={asset===a} onClick={()=>{
+          setAsset(a)
+          const url=new URL(location.href)
+          if(a==='V5') url.searchParams.set('asset','v5')
+          else url.searchParams.delete('asset')
+          history.replaceState(null,'',url)
+        }} style={{padding:'8px 14px',background:asset===a?'#29456b':'#131e2e',color:'#e7edf6',border:'1px solid #40536b',borderRadius:6}}>{a==='V5'?'V5 · Prueba':a+' / USD'}</button>)}</div>
         <span style={{fontSize:12,color:'#a0aec0'}}>Análisis predictivo · Sin órdenes</span>
       </header>
-      {asset==='BTC'?<BtcMarketView />:<GoldView/>}
+      {asset==='BTC'?<BtcMarketView />:asset==='ORO'?<GoldView/>:
+        <Suspense fallback={<div style={{padding:20}}>Cargando V5…</div>}><V5View/></Suspense>}
     </div>
   )
 }

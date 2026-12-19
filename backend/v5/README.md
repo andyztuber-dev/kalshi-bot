@@ -1,0 +1,42 @@
+# Coinbase V5 comparison
+
+Open `/dashboard/?asset=v5` or GET `/api/v5/status`. The worker is supervised by the
+API and runs independently of browser sessions. It accepts no commands and has
+no broker client. The only existing database queries are SELECTs on
+`btc_candles` and `btc_hybrid_predictions`. Its own journal and a small JSON status
+snapshot live under `V5_HOME` (default `/data/coinbase-v5` on Railway).
+
+## Evaluation protocol
+
+- Each new UTC quarter hour has a 60 s issue deadline. Use only completed BTC-USD
+  candles, with the last close exactly on the boundary. At least the most recent
+  241 consecutive minutes must be present. A missed signal is never reconstructed.
+- The published Coinbase hybrid is read after saving V5. Pair only the same time,
+  horizon and reference price. Resolve both against the Coinbase minute candle
+  ending at 900 s. Ties count as down. Missing or mismatched baselines are counted
+  separately. The first 500 completed pairs stay fixed. No automatic promotion.
+- V5 averages balanced CatBoost and LightGBM scores, with past volatility terciles
+  and exponentially weighted risks. Scores determine direction and are not
+  calibrated probabilities. Confidence uses only previous settled V5 calls in the
+  same direction and agreement group (disagreement, agreement within five points
+  of 50%, or stronger agreement). At least 100 such results and a Wilson 95%
+  lower bound above 50% are needed for the favorable label. This is descriptive
+  since consecutive intervals may be dependent.
+- A single unbalanced CatBoost and a 30/365-day mix run independently. The latter
+  combines a year-long logistic regression with a 30-day blend of refitted
+  models. Its history is collected from Coinbase in the background.
+- The DeepLOB variant uses 32 pre-open snapshots of both sides of the top 10
+  Coinbase levels. The first training requires 1,000 complete, labeled sequences.
+  It uses the oldest 80% for training and the final 20% for initial screening.
+  A separate prospective signal is allowed only if Brier loss beats 0.25 and
+  the training frequency baseline. Its counts start separately and compare
+  only against the same hybrid periods. Book data never change the fixed V5.
+  The production CPU wheel targets Linux x86-64 Python 3.12. On other hosts
+  install the compatible PyTorch CPU package before depth training.
+- Historical model tests and prospective counts are distinct. Price direction
+  does not estimate net returns or the settlement of any prediction market.
+
+## Tests
+
+Run `python -m unittest discover -s tests -p 'test_v5.py'` in the repo root.
+Use a temporary V5_HOME and an isolated test database for local integration checks.

@@ -1,0 +1,67 @@
+"""A read-only status endpoint and an isolated, supervised collector process."""
+import asyncio
+import json
+import logging
+import os
+import sys
+import time
+
+from fastapi import APIRouter, Response
+from . import ROOT
+
+router = APIRouter(prefix="/api/v5",tags=["Coinbase research"])
+_task = None
+
+
+async def supervise():
+    # No credentials for trading platforms are passed on to the worker.
+    env = {k:v for k,v in os.environ.items() if k in {
+        "PATH","PYTHONPATH","HOME","LANG","LD_LIBRARY_PATH","VIRTUAL_ENV","V5_HOME",
+        "DATABASE_URL","SSL_CERT_FILE","SSL_CERT_DIR","HTTPS_PROXY","HTTP_PROXY","NO_PROXY"}}
+    env.update(OMP_NUM_THREADS="1",OPENBLAS_NUM_THREADS="1",MKL_NUM_THREADS="1",NUMEXPR_NUM_THREADS="1")
+    while True:
+        process = None
+        try:
+            process = await asyncio.create_subprocess_exec(sys.executable,"-m","backend.v5.worker",env=env)
+            code = await process.wait()
+            logging.warning("Coinbase research worker exited with code %s",code)
+        except Exception:
+            logging.exception("Cannot run Coinbase research worker")
+        finally:
+            if process and process.returncode is None:
+                process.terminate()
+                try:
+                    await asyncio.wait_for(process.wait(),5)
+                except asyncio.TimeoutError:
+                    process.kill()
+                    await process.wait()
+        await asyncio.sleep(30)
+
+
+@router.on_event("startup")
+async def start():
+    global _task
+    if _task is None or _task.done():
+        _task = asyncio.create_task(supervise())
+
+
+@router.on_event("shutdown")
+async def stop():
+    if _task is not None:
+        _task.cancel()
+        await asyncio.gather(_task,return_exceptions=True)
+
+
+@router.get("/status")
+def status(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    now = time.time()
+    try:
+        current = json.loads((ROOT/"status.json").read_text())
+    except (OSError,ValueError):
+        return {"status":"starting","server_at":now,"simulation":True}
+    fresh = 0<=now-current["updated"]<=20
+    current.update(status="ok" if fresh else "stale",server_at=now)
+    if not fresh or (current["live"] and not current["live"]["start"]<=now<current["live"]["end"]):
+        current["live"] = None
+    return current
