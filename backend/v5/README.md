@@ -83,3 +83,18 @@ Use a temporary V5_HOME and an isolated test database for local integration chec
 Run the full test suite with an isolated database, including
 `test_coinbase_recovery.py`, `test_rolling_direction.py`, `test_v5.py` and
 `test_v5_recovery.py`.
+
+## Prospective 50/50 comparison
+
+The worker freezes one new score per eligible UTC quarter hour, averaging
+the unrounded primary V5 score and the published Coinbase hybrid up percentage
+divided by 100. Both forecasts must match the same BTC-USD opening reference
+and 15-minute horizon and be available within the first minute. Recovery,
+late matches and older forecasts cannot create entries. A score of 0.5 or
+above means SUBE. The final price must exceed the reference for SUBE to win.
+
+The status endpoint reports the three hit counts over exactly the same
+confirmed closes in `blend`. Missing forecasts and unconfirmed closes do
+not enter that denominator. This comparison runs independently of the
+original first 500 pairs, persists across restarts and issues no orders.
+See `tests/test_v5_blend.py` for migration, timing and scoring tests.

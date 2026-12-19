@@ -200,7 +200,10 @@ class Experiment:
         for row in rows:
             t = row["t"]
             payload = await asyncio.to_thread(journal.read_base,self.source,t)
-            journal.attach(self.db,t,payload)
+            # Timestamp after I/O. An on-time original read late can still be
+            # compared, but cannot create a retrospective blend.
+            if journal.attach(self.db,t,payload,observed_at=time.time()):
+                log.info("V5 + Coinbase hybrid fixed window stored %s",t)
         return 4 if now%STEP<90 else min(90,max(2,boundary(now)+STEP+6-now))
 
     async def settle(self):

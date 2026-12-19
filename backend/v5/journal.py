@@ -26,12 +26,22 @@ def init(path, now):
             t INTEGER PRIMARY KEY CHECK(t % 900=0),
             made REAL NOT NULL CHECK(made>=t AND made<t+60),
             data TEXT NOT NULL, final REAL, checked REAL);
+        CREATE TABLE IF NOT EXISTS blend_experiment(
+            id INTEGER PRIMARY KEY CHECK(id=1), first INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS blend_calls(
+            t INTEGER PRIMARY KEY REFERENCES calls(t) CHECK(t % 900=0),
+            made REAL NOT NULL CHECK(made>=t AND made<t+60),
+            hybrid_made REAL NOT NULL CHECK(hybrid_made>=t AND hybrid_made<=made),
+            score REAL NOT NULL CHECK(score>=0 AND score<=1));
         CREATE TABLE IF NOT EXISTS quarters(t INTEGER PRIMARY KEY,
             o REAL, h REAL, l REAL, c REAL, v REAL);
     """)
+    start = int(now//STEP)*STEP
+    first = start if now-start<60 else start+STEP
     if not db.execute("SELECT first FROM experiment").fetchone():
-        start = int(now//STEP)*STEP
-        db.execute("INSERT INTO experiment VALUES (?)",(start if now-start<60 else start+STEP,))
+        db.execute("INSERT INTO experiment VALUES (?)",(first,))
+    # A new cohort begins on installation and survives restarts. Never backfill it.
+    db.execute("INSERT OR IGNORE INTO blend_experiment(id,first) VALUES(1,?)",(first,))
     db.commit()
     return db
 
@@ -130,14 +140,31 @@ def check_base(payload,t,reference):
         return None
 
 
-def attach(db,t,payload):
-    r = db.execute("SELECT data FROM calls WHERE t=? AND base IS NULL",(t,)).fetchone()
-    if r:
-        base = check_base(payload,t,json.loads(r["data"])["reference"])
-        if base is not None:
-            with db:
-                db.execute("UPDATE calls SET base=? WHERE t=? AND base IS NULL",(base,t))
-                pair(db,t)
+def attach(db,t,payload,observed_at=None):
+    """Allow late baseline matches, but only issue the blend in real time."""
+    row = db.execute("SELECT data,made,final FROM calls WHERE t=? AND base IS NULL",(t,)).fetchone()
+    if not row:
+        return False
+    data = json.loads(row["data"])
+    base = check_base(payload,t,data["reference"])
+    if base is None:
+        return False
+    with db:
+        attached = db.execute("UPDATE calls SET base=? WHERE t=? AND base IS NULL",(base,t))
+        pair(db,t)
+        if (attached.rowcount != 1 or observed_at is None or row["final"] is not None
+                or not row["made"] <= observed_at < t+60):
+            return False
+        p = json.loads(payload) if isinstance(payload,str) else payload
+        if (p["generated_at"] > observed_at or p.get("status") != "ok"
+                or p.get("horizon_seconds") != STEP):
+            return False
+        # Use unrounded V5 and the published Coinbase hybrid, not their votes.
+        score = (data["v5"] + base) / 2
+        saved = db.execute("""INSERT OR IGNORE INTO blend_calls(t,made,hybrid_made,score)
+            SELECT ?,?,?,? WHERE ?>=(SELECT first FROM blend_experiment WHERE id=1)""",
+            (t,observed_at,p["generated_at"],score,t))
+        return saved.rowcount == 1
 
 
 def pair(db,t):
@@ -158,12 +185,17 @@ def settle(db,t,price,now):
 def summarize(db,now):
     current = int(now//STEP)*STEP
     first = db.execute("SELECT first FROM experiment").fetchone()[0]
+    blend_first = db.execute("SELECT first FROM blend_experiment WHERE id=1").fetchone()[0]
+    blend = dict(first=blend_first,total=0,n=0,hits=0,v5_hits=0,base_hits=0,
+                 pending=0,no_close=0,live=None)
     stats = {name:Counter(hits=0,n=0,up=0,up_hits=0,down=0,down_hits=0,base_hits=0)
              for name in NAMES}
     paired = pending = no_close = books = unmatched = total = only_v5 = only_base = 0
     recent = []
     live = None
-    for row in db.execute("SELECT t,made,data,base,final,paired,book IS NOT NULL AS depth FROM calls ORDER BY t DESC"):
+    for row in db.execute("""SELECT c.t,c.made,c.data,c.base,c.final,c.paired,
+            c.book IS NOT NULL AS depth,b.score AS blend,b.made AS blend_made
+            FROM calls c LEFT JOIN blend_calls b ON b.t=c.t ORDER BY c.t DESC"""):
         total += 1
         t = row["t"]
         data = json.loads(row["data"])
@@ -171,6 +203,22 @@ def summarize(db,now):
         if row["base"] is not None:
             scores["base"] = row["base"]
         actual = None if row["final"] is None else outcome(data,row["final"])
+        # Same immutable opening and closing prices for all three. Keep this
+        # denominator independent of the original 500-pair study and recovery.
+        if row["blend"] is not None and row["blend_made"] <= now:
+            blend["total"] += 1
+            direction = side(row["blend"])
+            if actual is None:
+                blend["no_close" if now>=t+STEP+CLOSE_GRACE else "pending"] += 1
+                if t == current:
+                    blend["live"] = dict(start=t,end=t+STEP,made=row["blend_made"],
+                        reference=data["reference"],direction=direction,
+                        v5=side(data["v5"]),base=side(row["base"]))
+            else:
+                blend["n"] += 1
+                blend["hits"] += int(direction == actual)
+                blend["v5_hits"] += int(side(data["v5"]) == actual)
+                blend["base_hits"] += int(side(row["base"]) == actual)
         if actual is not None:
             books += row["depth"]
         overdue = actual is None and now >= t+STEP+CLOSE_GRACE
@@ -202,14 +250,18 @@ def summarize(db,now):
             item = dict(start=t, end=t+STEP, made=row["made"], reference=data["reference"],
                         final=row["final"],actual=actual, directions={k:side(v) for k,v in scores.items()},
                         number=row["paired"],no_close=overdue)
+            if row["blend"] is not None and row["blend_made"] <= now:
+                item["directions"]["blend"] = side(row["blend"])
             if t==current:
                 live = dict(item, group=data["group"],evidence=data["evidence"],
                             regime=data["regime"], momentum=data["momentum"],
                             cat_vote=side(data["tree_cat"]),light_vote=side(data["tree_light"]))
             recent.append(item)
     eligible = max(0,(current-first)//STEP + int(now-current>=60 or live is not None))
+    elapsed = (current-blend_first)//STEP + int(now-current>=60 or blend["live"] is not None)
+    blend["missing"] = max(0,elapsed-blend["total"])
     return dict(simulation=True,source="Coinbase BTC-USD", first=first, goal=GOAL,
-                recovery=recovery_summary(db,now),
+                recovery=recovery_summary(db,now),blend=blend,
                 pairs=min(GOAL,paired), completed=paired>=GOAL, pending=pending, no_close=no_close,
                 missing=max(0,eligible-total), unmatched=unmatched, total=total,
                 book_count=books,book_target=BOOK_TARGET, live=live, history=recent,

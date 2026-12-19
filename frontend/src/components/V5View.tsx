@@ -6,13 +6,18 @@ import './v5.css'
 type Model = 'base' | 'v5' | 'cat' | 'mix' | 'depth'
 type Side = 'SUBE' | 'BAJA'
 type Result = { start:number, end:number, made:number, reference:number, final:number|null,
-  directions:Partial<Record<Model,Side>>, actual:Side|null, number:number|null, no_close?:boolean }
+  directions:Partial<Record<Model|'blend',Side>>, actual:Side|null, number:number|null, no_close?:boolean }
 type Live = Result & { regime:number, momentum:number, cat_vote:Side, light_vote:Side,
   group:'disagree'|'close'|'clear',
   evidence:{n:number,hits:number,level:'positive'|'uncertain'|'collecting',low?:number,high?:number} }
 type Score = {hits:number,n:number,base_hits:number,up:number,down:number,up_hits:number,down_hits:number}
 type Short = Omit<Result,'directions'|'number'> & {direction:Side, cat:Side, light:Side, trained:number}
 type ShortHistory = {live:Short|null,history:Short[],n:number,hits:number,pending:number,no_close:number}
+type Blend = {
+  first:number,total:number,n:number,hits:number,v5_hits:number,base_hits:number,
+  pending:number,no_close:number,missing:number,
+  live:{start:number,end:number,made:number,reference:number,direction:Side,v5:Side,base:Side}|null
+}
 type Dashboard = {
   server_at:number, updated:number, status:'ok'|'starting'|'stale', first:number,
   training:string,training_n?:number,annual:string,annual_n?:number,depth:string,
@@ -22,6 +27,7 @@ type Dashboard = {
   v5_only:number,base_only:number
   coverage?:Coverage,no_close?:number
   recovery?:ShortHistory,hour_model?:string,hour_validation?:{n:number,hits:number}|null
+  blend?:Blend
 }
 const names:Record<Model,string> = {base:'Híbrido actual',v5:'V5',cat:'CatBoost',mix:'30 y 365 días',depth:'DeepLOB'}
 const models = Object.keys(names) as Model[]
@@ -38,6 +44,35 @@ const get = async ():Promise<Dashboard> => {
 }
 function Signal({value}:{value?:Side|null}) {
   return <span className={value==='SUBE'?'rise':value==='BAJA'?'fall':'muted'}>{value==='SUBE'?'↑ SUBE':value==='BAJA'?'↓ BAJA':'—'}</span>
+}
+function BlendPanel({data,now,stale,backup,primary}:{
+  data:Blend,now:number,stale:boolean,backup:boolean,primary:Live|null
+}){
+  const candidate=data.live
+  const live=!stale&&candidate&&primary&&candidate.start===primary.start&&
+    candidate.reference===primary.reference&&candidate.made<=now&&now<candidate.end?candidate:null
+  const waiting=now>=data.first&&now%900<60
+  const results:[string,number][]=[['Combinación',data.hits],['V5 principal',data.v5_hits],['Híbrido',data.base_hits]]
+  return <article className="v5blend">
+    <div className="between"><h2>V5 + Híbrido · 50/50</h2>
+      {live?<b>{fmt(Math.ceil(live.end-now))}</b>:<small>SIMULACIÓN</small>}</div>
+    {live?<><div className="v5big"><Signal value={live.direction}/></div>
+      <p>{clock(live.start)} – {clock(live.end)} · {dollars.format(live.reference)}</p>
+      <div className="between"><span>V5 principal</span><Signal value={live.v5}/></div>
+      <div className="between"><span>Híbrido Coinbase</span><Signal value={live.base}/></div>
+      <p>Fijada a las {clock(live.made,true)} · Solo simulación</p></>:
+      <><strong>{stale?'Sin conexión reciente':now<data.first?'Primer cálculo a partir de las '+clock(data.first):
+        backup?'En pausa durante el respaldo':waiting?'Esperando las dos señales':'Sin combinación en este intervalo'}</strong>
+      <p>Se necesitan el V5 principal y el híbrido con el mismo precio inicial de Coinbase en el primer minuto.</p></>}
+    <p>Se promedian las dos puntuaciones a partes iguales. La señal queda fija hasta el cierre.</p>
+    <div className="compare">
+      <h3>Aciertos en los mismos intervalos</h3>
+      {data.n?results.map(([label,hits])=><div className="counts" key={label}>
+        <span>{label}</span><span>{hits} / {data.n}</span><b>{percent(hits,data.n)}</b>
+      </div>):<p>Aún no hay cierres confirmados para esta prueba.</p>}
+      <p>{data.pending} pendientes · {data.missing} sin combinación · {data.no_close} sin cierre</p>
+    </div>
+  </article>
 }
 function Backup({d,live,coverage,now,next,waiting}:{
   d:Dashboard,live:Short|null,coverage:Coverage|null,now:number,next:number,waiting:boolean
@@ -110,7 +145,6 @@ export default function V5View(){
       <span className={'v5pill '+(stale||!coverage||recovering?'warn':'')}>{status}</span></div>
     {d.issues.length>0&&<p role="status" className="warn">Reintentando la conexión para {d.issues.map(k=>issues[k]||k).join(', ')}.</p>}
     {d.recovery&&!live&&(backup||recovering)&&<Backup d={d} live={backup} coverage={coverage} now={now} next={next} waiting={waiting}/>}
-    {d.recovery&&d.recovery.history.length>0&&<BackupHistory data={d.recovery}/>}
     <div className="v5grid">
       <article>
         <div className="between"><h2>V5 principal · Predicción fija</h2><b>{stale||(!live&&(recovering||!coverage||!ready))?'—':fmt(Math.max(0,Math.ceil((live?.end??next)-now)))}</b></div>
@@ -125,16 +159,18 @@ export default function V5View(){
             <p>{stale?'Se oculta cualquier señal caducada.':!coverage||!ready?'Revisión automática en curso.':waiting?'El cálculo solo se admite en el primer minuto.':'Próximo cálculo a las '+clock(next)}</p>}
           <p>Solo datos de Coinbase. Las señales omitidas no se reconstruyen.</p></>}
       </article>
-      <article>
-        <div className="between"><h2>Prueba en paralelo</h2><b>{d.pairs} / {d.goal}</b></div>
+      {d.blend&&<BlendPanel data={d.blend} now={now} stale={stale} backup={!!backup} primary={live}/>}
+    </div>
+    {d.recovery&&d.recovery.history.length>0&&<BackupHistory data={d.recovery}/>}
+    <article>
+        <div className="between"><h2>Comparación original · V5 e híbrido</h2><b>{d.pairs} / {d.goal}</b></div>
         <progress value={d.pairs} max={d.goal} aria-label="Intervalos comparables resueltos"/>
         <strong>{d.completed?'Primer corte completado':'Comparando el híbrido y el V5'}</strong>
         <p>Solo cuentan los cierres con la misma hora y referencia inicial. Al llegar a {d.goal} se conserva la comparación y ningún modelo se sustituye automáticamente.</p>
         <div className="v5numbers">{[[d.pending,'Pendientes'],[d.missing,'Sin V5 principal'],[d.unmatched,'Sin pareja']].map(([v,k])=>
           <div key={k}><b>{v}</b><span>{k}</span></div>)}</div>
         {!!d.no_close&&<p className="warn">En revisión por falta de cierre · {d.no_close}. Solo los intervalos con cierre confirmado cuentan para el porcentaje.</p>}
-      </article>
-    </div>
+    </article>
     <article>
       <h2>Resultados de Coinbase</h2>
       <div className="v5table"><table><thead><tr><th>Motor</th><th>Señal</th><th>Aciertos</th><th>Precisión</th><th>Al decir sube</th><th>Al decir baja</th><th>Híbrido en esos casos</th></tr></thead>
@@ -159,10 +195,11 @@ export default function V5View(){
     </div>
     <article><h2>Últimos intervalos</h2>
       {d.history.length===0?<p>Aún no hay registros. El historial empieza con la primera señal nueva.</p>:
-        <div className="v5table"><table><thead><tr><th>Inicio local</th><th>V5</th><th>Híbrido</th><th>Resultado</th><th>Referencia</th><th>Cierre</th></tr></thead>
+        <div className="v5table"><table><thead><tr><th>Inicio local</th><th>V5</th><th>Híbrido</th><th>V5 + Híbrido</th><th>Resultado</th><th>Referencia</th><th>Cierre</th></tr></thead>
         <tbody>{d.history.map(h=><tr key={h.start}>
           <td>{new Date(h.start*1000).toLocaleDateString('es',{month:'short',day:'numeric'})} · {clock(h.start)}</td>
           <td><Signal value={h.directions.v5}/></td><td><Signal value={h.directions.base}/></td>
+          <td><Signal value={h.directions.blend}/></td>
           <td>{h.actual?<Signal value={h.actual}/>:h.no_close?'Sin cierre confirmado':'Pendiente'}</td>
           <td>{dollars.format(h.reference)}</td><td>{h.final==null?'—':dollars.format(h.final)}</td></tr>)}</tbody></table></div>}
       <p>Solo simulación · Sin órdenes · Hora local · Última lectura a las {clock(d.updated,true)}</p>
