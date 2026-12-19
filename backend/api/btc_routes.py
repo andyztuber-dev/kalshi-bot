@@ -213,9 +213,12 @@ async def get_hybrid():
             if generated_at >= reference + 60:
                 return {"status": "waiting_data"}
 
+            from backend.btcmarket.fast_stream import flow_at
+            research_flow = {str(s): flow_at(reference, s) for s in (60, 300, 900)}
             response = {
                 "status": "ok",
                 "ticker": ticker,
+                "research_flow": research_flow,
                 "prediction": result,
                 "validation": report,
                 "reference_price": closed[-1]["close"],
