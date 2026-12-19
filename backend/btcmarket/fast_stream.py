@@ -16,6 +16,7 @@ COINBASE_WS = "wss://ws-feed.exchange.coinbase.com"
 KALSHI_WS = "wss://external-api-ws.kalshi.com/trade-api/ws/v2"
 spot = None
 trades = deque(maxlen=100000)
+quotes = deque(maxlen=100000)
 quote = None
 _tasks = []
 
@@ -45,6 +46,27 @@ def flow_at(cutoff, seconds=60):
     volume = sum(abs(q) for q in rows)
     return {"cvd": sum(rows), "imbalance": sum(rows)/volume, "volume": volume, "trades": len(rows)}
 
+def formula_features(cutoff):
+    """Research inputs only, strictly before the forecast boundary."""
+    ticks = [r for r in quotes if cutoff-60 <= r[0] < cutoff]
+    result = {}
+    if ticks:
+        _, b, a, vb, va = ticks[-1]
+        result["microprice_offset"] = (a*vb+b*va)/(vb+va)-(a+b)/2
+        result["dom_top_imbalance"] = (vb-va)/(vb+va)
+        if len(ticks)>1:
+            ofi = 0.0
+            for (_,b0,a0,vb0,va0),(_,b1,a1,vb1,va1) in zip(ticks,ticks[1:]):
+                ofi += (vb1 if b1>=b0 else 0)-(vb0 if b1<=b0 else 0)-(va1 if a1<=a0 else 0)+(va0 if a1>=a0 else 0)
+            result["ofi_sampled"] = ofi
+    # Exponential event kernels, candidate Hawkes inputs; not fitted intensities.
+    events = [(t,q) for t,q,_ in trades if cutoff-300 <= t < cutoff]
+    if events and trades[0][0]<=cutoff-300:
+        for tau in (5,30,60):
+            result[f"hawkes_buy_kernel_{tau}"] = sum(math.exp(-(cutoff-t)/tau) for t,q in events if q>0)
+            result[f"hawkes_sell_kernel_{tau}"] = sum(math.exp(-(cutoff-t)/tau) for t,q in events if q<0)
+    return result
+
 def accept_spot(message, now=None):
     """Only genuine, recent BTC-USD trades; reject invalid/out-of-order messages."""
     global spot
@@ -59,6 +81,12 @@ def accept_spot(message, now=None):
         if spot and stamp < spot["event_at"]:
             return False
         spot = {"price": price, "event_at": stamp, "received_at": now}
+        try:
+            b,a,vb,va = (float(message[k]) for k in ("best_bid","best_ask","best_bid_size","best_ask_size"))
+            if all(math.isfinite(v) for v in (b,a,vb,va)) and 0<b<=a and vb>0 and va>0:
+                quotes.append((stamp,b,a,vb,va))
+        except (KeyError,TypeError,ValueError):
+            pass
         return True
     except (KeyError, TypeError, ValueError):
         return False
@@ -110,6 +138,7 @@ async def coinbase_loop():
         finally:
             spot = None
             trades.clear()
+            quotes.clear()
         await asyncio.sleep(delay)
         delay = min(delay*2,30)
 
