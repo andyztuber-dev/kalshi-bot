@@ -8,6 +8,8 @@ polls the current window's top-of-book every KXBTC_POLL_INTERVAL_SECONDS and
 persists a snapshot, building that history up over time.
 """
 import logging
+import asyncio
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional, List
 
@@ -27,13 +29,30 @@ def _parse_kalshi_time(raw: Optional[str]) -> Optional[datetime]:
     return datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None)
 
 
+_market_lock = asyncio.Lock()
+_market_cache = None
+_market_next = 0.0
+
 async def get_current_market() -> Optional[dict]:
-    """Fetch the single currently-open KXBTC15M market."""
-    data = await _api.get_markets(series_ticker=settings.KXBTC15M_SERIES_TICKER, status="open")
-    markets = data.get("markets", [])
-    if not markets:
+    """Share a short-lived market cache across callers."""
+    global _market_cache, _market_next
+    async with _market_lock:
+        now = time.monotonic()
+        if now >= _market_next:
+            _market_next = now + 5
+            try:
+                data = await _api.get_markets(series_ticker=settings.KXBTC15M_SERIES_TICKER, status="open")
+                markets = data.get("markets", [])
+                _market_cache = markets[0] if markets else None
+            except Exception:
+                _market_cache = None
+                _market_next = time.monotonic() + 60
+                logger.warning("Kalshi market fetch failed; cooling down", exc_info=True)
+        if _market_cache:
+            close = _parse_kalshi_time(_market_cache.get("close_time"))
+            if close and close > datetime.utcnow():
+                return _market_cache
         return None
-    return markets[0]
 
 
 def _latest_btc_price() -> Optional[float]:
