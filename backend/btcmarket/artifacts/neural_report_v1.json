@@ -1,0 +1,173 @@
+{
+  "status": "research_only",
+  "source": "Kalshi historical completed candle checkpoints, not depth",
+  "contracts": 4896,
+  "reports": {
+    "5": {
+      "status": "research_only",
+      "contracts": 4896,
+      "minutes": {
+        "5": {
+          "validation": {
+            "MarketReference": {
+              "accuracy": 0.7043596730245232,
+              "brier": 0.1957008395776567,
+              "log_loss": 0.5742776884497737,
+              "samples": 734
+            },
+            "LSTM": {
+              "accuracy": 0.6798365122615804,
+              "brier": 0.20271998436811065,
+              "log_loss": 0.5923218309063658,
+              "samples": 734
+            },
+            "Transformer": {
+              "accuracy": 0.6893732970027248,
+              "brier": 0.2052923139772336,
+              "log_loss": 0.5983396292921166,
+              "samples": 734
+            }
+          },
+          "test": {
+            "MarketReference": {
+              "accuracy": 0.7238095238095238,
+              "brier": 0.18125586088435375,
+              "log_loss": 0.5401121285646835,
+              "samples": 735,
+              "cost_stress": {
+                "hypothetical_contracts": 732,
+                "excluded": 3,
+                "cost_with_fees": 539.9639999999999,
+                "net_pnl": -10.964000000000025,
+                "net_roi": -0.020305057374195367,
+                "fee_total": 13.0,
+                "slippage_dollars": 0.02,
+                "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+              }
+            },
+            "LSTM": {
+              "accuracy": 0.7156462585034014,
+              "brier": 0.19343484491812857,
+              "log_loss": 0.5683590271724859,
+              "samples": 735,
+              "cost_stress": {
+                "hypothetical_contracts": 732,
+                "excluded": 3,
+                "cost_with_fees": 530.4639999999999,
+                "net_pnl": -7.46400000000002,
+                "net_roi": -0.01407070036797977,
+                "fee_total": 13.0,
+                "slippage_dollars": 0.02,
+                "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+              }
+            },
+            "Transformer": {
+              "accuracy": 0.710204081632653,
+              "brier": 0.19441372679861085,
+              "log_loss": 0.5708901964406439,
+              "samples": 735,
+              "cost_stress": {
+                "hypothetical_contracts": 732,
+                "excluded": 3,
+                "cost_with_fees": 532.924,
+                "net_pnl": -13.924000000000017,
+                "net_roi": -0.026127552896848365,
+                "fee_total": 13.0,
+                "slippage_dollars": 0.02,
+                "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+              }
+            }
+          },
+          "selected_on_validation": "MarketReference"
+        }
+      },
+      "simulation": true,
+      "input": "closed_candle_checkpoints",
+      "deepLOB_requires_depth": true
+    },
+    "10": {
+      "status": "research_only",
+      "contracts": 4896,
+      "minutes": {
+        "10": {
+          "validation": {
+            "MarketReference": {
+              "accuracy": 0.8051771117166212,
+              "brier": 0.13401032493188011,
+              "log_loss": 0.40983062411788224,
+              "samples": 734
+            },
+            "LSTM": {
+              "accuracy": 0.8065395095367848,
+              "brier": 0.13550465810453885,
+              "log_loss": 0.41928871326934314,
+              "samples": 734
+            },
+            "Transformer": {
+              "accuracy": 0.7956403269754768,
+              "brier": 0.13850475039309335,
+              "log_loss": 0.4302904478864085,
+              "samples": 734
+            }
+          },
+          "test": {
+            "MarketReference": {
+              "accuracy": 0.8244897959183674,
+              "brier": 0.1189425112244898,
+              "log_loss": 0.377691111719243,
+              "samples": 735,
+              "cost_stress": {
+                "hypothetical_contracts": 619,
+                "excluded": 116,
+                "cost_with_fees": 511.321,
+                "net_pnl": -20.321000000000012,
+                "net_roi": -0.03974215805726737,
+                "fee_total": 9.23,
+                "slippage_dollars": 0.02,
+                "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+              }
+            },
+            "LSTM": {
+              "accuracy": 0.8272108843537415,
+              "brier": 0.12302697084055855,
+              "log_loss": 0.3907728863957753,
+              "samples": 735,
+              "cost_stress": {
+                "hypothetical_contracts": 619,
+                "excluded": 116,
+                "cost_with_fees": 510.26099999999997,
+                "net_pnl": -17.261000000000013,
+                "net_roi": -0.03382778617217466,
+                "fee_total": 9.23,
+                "slippage_dollars": 0.02,
+                "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+              }
+            },
+            "Transformer": {
+              "accuracy": 0.8136054421768707,
+              "brier": 0.12405650683903903,
+              "log_loss": 0.3937639814961893,
+              "samples": 735,
+              "cost_stress": {
+                "hypothetical_contracts": 619,
+                "excluded": 116,
+                "cost_with_fees": 508.64099999999996,
+                "net_pnl": -25.641000000000016,
+                "net_roi": -0.05041080054498166,
+                "fee_total": 9.23,
+                "slippage_dollars": 0.02,
+                "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+              }
+            }
+          },
+          "selected_on_validation": "MarketReference"
+        }
+      },
+      "simulation": true,
+      "input": "closed_candle_checkpoints",
+      "deepLOB_requires_depth": true
+    }
+  },
+  "simulation": true,
+  "note": "Sparse true 1/5/10 minute sequences; no claimed intrasecond predictive performance. DeepLOB requires separate historical depth."
+}

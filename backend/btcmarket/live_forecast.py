@@ -184,6 +184,21 @@ async def refresh_learned():
     _ml = {"ticker": ctx["ticker"], "yes": prob, "generated_at": now}
 
 
+def disagreement(forecast, learned):
+    """Descriptive dispersion, not a calibrated confidence or trading instruction."""
+    if not forecast:
+        return {"status":"unavailable","models":0}
+    probs={"gbm":forecast.get("gbm_yes"),"brti":forecast.get("brti_yes"),
+           "xgboost":learned.get("yes") if learned else None}
+    probs={k:p for k,p in probs.items() if isinstance(p,(int,float)) and math.isfinite(p) and 0<=p<=1}
+    if len(probs)<2:
+        return {"status":"insufficient_models","models":len(probs)}
+    low,high=min(probs.values()),max(probs.values())
+    status="disagreement" if low<.5<=high or high-low>=.20 else "agreement"
+    return {"status":status,"models":len(probs),"min_yes":low,"max_yes":high,"spread":high-low,
+            "market_yes":forecast.get("market_yes"),"experimental":True}
+
+
 def snapshot():
     now = time.time()
     market, info = live_inputs(now)
@@ -192,4 +207,4 @@ def snapshot():
     learned = _ml if valid and _ml and _ml["ticker"] == market["ticker"] and fresh(_ml["generated_at"], now, 25) else None
     context=market_context.context(market.get("ticker") if market else None,now,info["spot"])
     return {"server_at": now, **info, "context":context, "market": market if info["market_fresh"] else None,
-            "forecast": forecast, "learned": learned, "simulation": True}
+            "forecast": forecast, "learned": learned,"agreement":disagreement(forecast,learned), "simulation": True}

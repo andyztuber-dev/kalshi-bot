@@ -18,6 +18,8 @@ trusting this.
 """
 import json
 import logging
+import time
+import math
 from datetime import datetime, timedelta
 from typing import List, Optional, Tuple
 
@@ -28,6 +30,12 @@ from backend.scanner.kalshi_api import KalshiScannerAPI
 logger = logging.getLogger("trading_bot")
 _api = KalshiScannerAPI()
 _last_prune: Optional[datetime] = None
+_last_public_depth = None
+
+def cached_public_depth(ticker,now):
+    book=_last_public_depth
+    return dict(book) if book and book["ticker"]==ticker and 0<=now-book["received_at"]<=15 else None
+
 
 
 async def _fetch_raw_book(ticker: str) -> dict:
@@ -188,6 +196,7 @@ async def record_orderbook_snapshot() -> Optional[dict]:
     as one row. Called on its own slower cadence
     (KXBTC_ORDERBOOK_POLL_INTERVAL_SECONDS) from the scheduler.
     """
+    global _last_public_depth
     from backend.btcmarket import kalshi_poll
 
     market = await kalshi_poll.get_current_market()
@@ -205,6 +214,10 @@ async def record_orderbook_snapshot() -> Optional[dict]:
 
     yes_bids, no_bids = raw["yes_bids"], raw["no_bids"]
     imbalance = book_imbalance(yes_bids, no_bids)
+    if imbalance is not None and math.isfinite(imbalance):
+        _last_public_depth={"ticker":ticker,"yes_bid_depth":sum(float(q) for _,q in yes_bids),
+                            "no_bid_depth":sum(float(q) for _,q in no_bids),"imbalance":imbalance,
+                            "yes_levels":len(yes_bids),"no_levels":len(no_bids),"received_at":time.time(),"source":"rest"}
 
     n = settings.KXBTC_ORDERBOOK_DEPTH_LEVELS
     yes_asks = sorted(((round(1.0 - float(p), 4), float(s)) for p, s in no_bids if float(p) > 0), key=lambda x: x[0])[:n]

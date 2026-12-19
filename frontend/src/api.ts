@@ -196,7 +196,8 @@ export type LiveFeed = {
   close: number | null
   market: KxBtcMarket | null
   forecast: {ticker:string; generated_at:number; close:number; gbm_yes:number; brti_yes?:number|null; regime?:{ratio:number;label:string}|null; market_yes:number; spot:number; strike:number; seconds_remaining:number} | null
-  context?: {brti:{price:number;event_at:number}|null; brti_1hz:{price:number;event_at:number;trailing?:{average:number;count:number};final_minute?:{average:number;count:number}}|null; kraken:{mid:number;event_at:number}|null; book:{imbalance:number;yes_bid_depth:number;no_bid_depth:number;received_at:number}|null;cross_exchange_spread:number|null}
+  agreement?:{status:string;models:number;min_yes?:number;max_yes?:number;spread?:number}
+  context?: {kalshi_auth_configured?:boolean;brti:{price:number;event_at:number}|null; brti_1hz:{price:number;event_at:number;trailing?:{average:number;count:number};final_minute?:{average:number;count:number}}|null; kraken:{mid:number;event_at:number}|null; book:{imbalance:number;yes_bid_depth:number;no_bid_depth:number;received_at:number;source?:string}|null;cross_exchange_spread:number|null}
   learned: {ticker:string; yes:number; generated_at:number} | null
 }
 export async function fetchLiveFeed(): Promise<LiveFeed> {
@@ -207,8 +208,18 @@ export async function fetchLiveFeed(): Promise<LiveFeed> {
 export const BTC_STREAM_URL = `${API_BASE}/api/btc/live-stream`
 
 
-export type ForwardAudit = {status:string;days:number;contracts:number;snapshots:number;settled:number;metrics:{model:string;minute:number;samples:number;accuracy:number;brier:number}[];simulation:boolean}
+export type ForwardAudit = {status:string;days:number;contracts:number;snapshots:number;settled:number;metrics:{model:string;minute:number;samples:number;accuracy:number;brier:number;accuracy_interval_95?:[number,number];matched_market_samples?:number;market_accuracy_matched?:number|null;brier_improvement_matched?:number|null;simulation?:{quoted_contracts:number;net_pnl:number|null;net_roi:number|null;stress_contracts:number;stress_roi:number|null};calibration?:{bin:number;samples:number;predicted_yes:number;observed_yes:number}[]}[];simulation:boolean}
 export async function fetchForwardAudit():Promise<ForwardAudit>{
   const {data}=await api.get<ForwardAudit>('/btc/forward-audit')
+  return data
+}
+
+export type NeuralReport = {
+  status: string
+  contracts?: number
+  reports?: Record<string, {minutes?: Record<string,{selected_on_validation:string;test:Record<string,{accuracy:number;brier:number;samples:number;cost_stress:{net_roi:number|null}}>} >}>
+}
+export async function fetchNeuralReport(): Promise<NeuralReport> {
+  const {data} = await api.get<NeuralReport>('/btc/neural-report')
   return data
 }

@@ -460,10 +460,10 @@ async def research_report(version: str = "latest"):
     import json
     from pathlib import Path
     root = Path(__file__).resolve().parents[1] / "btcmarket/artifacts"
-    if version in ("1","2","3"):
+    if version in ("1","2","3","4"):
         path = root / f"research_report_v{version}.json"
     else:
-        path = next((root / f"research_report_v{v}.json" for v in (3,2,1) if (root / f"research_report_v{v}.json").exists()),root / "research_report_v1.json")
+        path = next((root / f"research_report_v{v}.json" for v in (4,3,2,1) if (root / f"research_report_v{v}.json").exists()),root / "research_report_v1.json")
     if not path.exists():
         return {"status": "pending", "simulation": True}
     try:
@@ -473,6 +473,21 @@ async def research_report(version: str = "latest"):
         return report
     except (OSError, ValueError):
         return {"status": "invalid_report", "simulation": True}
+
+
+@router.get("/neural-report")
+async def neural_report():
+    """Offline neural comparison, never promotes a production model."""
+    import json
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[1] / "btcmarket/artifacts/neural_report_v1.json"
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        if report.get("status") == "research_only" and report.get("simulation") is True:
+            return report
+    except (OSError, ValueError):
+        pass
+    return {"status": "pending", "simulation": True}
 
 
 @router.get("/live-feed")

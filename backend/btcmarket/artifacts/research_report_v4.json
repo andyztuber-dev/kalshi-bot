@@ -1,0 +1,679 @@
+{
+  "status": "research_only",
+  "generated_at": "2026-12-19T02:11:48.819989+00:00",
+  "requested_contracts": 10000,
+  "observed_contracts": 5576,
+  "observations": 16728,
+  "source": "Kalshi official settled contracts",
+  "experimental": true,
+  "simulation": true,
+  "production_model_unchanged": true,
+  "depth_available": false,
+  "coinbase_context_available": false,
+  "caution": "Retrospective benchmark, including dates evaluated previously; no unseen-forward or profitability claim.",
+  "variants": {
+    "kalshi_candles": {
+      "1": {
+        "status": "evaluated",
+        "minute": 1,
+        "train": 3903,
+        "validation": 836,
+        "test": 837,
+        "features": [
+          "midpoint",
+          "spread",
+          "price",
+          "volume",
+          "open_interest",
+          "log_strike",
+          "mid_change",
+          "mid_volatility",
+          "price_range",
+          "total_volume_log",
+          "interest_change"
+        ],
+        "selected_on_validation": "MarketReference",
+        "validation_metrics": {
+          "MarketReference": {
+            "accuracy": 0.5921052631578947,
+            "brier": 0.23539216088516746,
+            "log_loss": 0.6631307337826887,
+            "samples": 836
+          },
+          "XGBoost": {
+            "accuracy": 0.5825358851674641,
+            "brier": 0.23672886034358134,
+            "log_loss": 0.6657093361564613,
+            "samples": 836
+          },
+          "LightGBM": {
+            "accuracy": 0.5717703349282297,
+            "brier": 0.24091987981339244,
+            "log_loss": 0.6748157710800597,
+            "samples": 836
+          },
+          "CatBoost": {
+            "accuracy": 0.59688995215311,
+            "brier": 0.23561539373901239,
+            "log_loss": 0.6635291270351772,
+            "samples": 836
+          },
+          "LogisticRegression": {
+            "accuracy": 0.5956937799043063,
+            "brier": 0.23581117181388114,
+            "log_loss": 0.6650918065964184,
+            "samples": 836
+          },
+          "Ensemble": {
+            "accuracy": 0.5897129186602871,
+            "brier": 0.2362824366907611,
+            "log_loss": 0.6649871049315568,
+            "samples": 836
+          }
+        },
+        "test_metrics": {
+          "MarketReference": {
+            "accuracy": 0.6069295101553166,
+            "brier": 0.23156128106332138,
+            "log_loss": 0.6546502955715245,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 525.7220000000001,
+              "net_pnl": -17.722000000000023,
+              "net_roi": -0.033709831431821415,
+              "fee_total": 16.649999999999995,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 542.402,
+              "net_pnl": -34.40200000000003,
+              "net_roi": -0.0634252823551536,
+              "fee_total": 16.589999999999996,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          },
+          "XGBoost": {
+            "accuracy": 0.5818399044205496,
+            "brier": 0.23466815927096552,
+            "log_loss": 0.6611953789393474,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 520.052,
+              "net_pnl": -33.05200000000002,
+              "net_roi": -0.06355518294324418,
+              "fee_total": 16.649999999999995,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 536.732,
+              "net_pnl": -49.73200000000003,
+              "net_roi": -0.09265704299352383,
+              "fee_total": 16.589999999999996,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          },
+          "LightGBM": {
+            "accuracy": 0.5925925925925926,
+            "brier": 0.2324151237202313,
+            "log_loss": 0.6564080225061301,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 512.802,
+              "net_pnl": -16.802000000000017,
+              "net_roi": -0.03276508281948982,
+              "fee_total": 16.649999999999995,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 529.482,
+              "net_pnl": -33.482000000000035,
+              "net_roi": -0.0632353885495636,
+              "fee_total": 16.589999999999996,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          },
+          "CatBoost": {
+            "accuracy": 0.5973715651135006,
+            "brier": 0.23261181147231316,
+            "log_loss": 0.657257245006704,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 523.482,
+              "net_pnl": -23.48200000000002,
+              "net_roi": -0.04485732078657914,
+              "fee_total": 16.649999999999995,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 540.162,
+              "net_pnl": -40.162000000000035,
+              "net_roi": -0.07435176854351108,
+              "fee_total": 16.589999999999996,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          },
+          "LogisticRegression": {
+            "accuracy": 0.6105137395459976,
+            "brier": 0.23256867785566177,
+            "log_loss": 0.6569196336440745,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 524.8720000000001,
+              "net_pnl": -13.872000000000021,
+              "net_roi": -0.026429300858114017,
+              "fee_total": 16.649999999999995,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 541.552,
+              "net_pnl": -30.55200000000003,
+              "net_roi": -0.056415635063668916,
+              "fee_total": 16.589999999999996,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          },
+          "Ensemble": {
+            "accuracy": 0.5985663082437276,
+            "brier": 0.23219735015828483,
+            "log_loss": 0.6561636990916907,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 522.252,
+              "net_pnl": -21.25200000000002,
+              "net_roi": -0.04069299878219714,
+              "fee_total": 16.649999999999995,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 538.932,
+              "net_pnl": -37.93200000000003,
+              "net_roi": -0.07038364765870282,
+              "fee_total": 16.589999999999996,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          }
+        },
+        "test_start": 1796877960,
+        "test_end": 1797644760,
+        "selected_beats_market_test": false
+      },
+      "5": {
+        "status": "evaluated",
+        "minute": 5,
+        "train": 3903,
+        "validation": 836,
+        "test": 837,
+        "features": [
+          "midpoint",
+          "spread",
+          "price",
+          "volume",
+          "open_interest",
+          "log_strike",
+          "mid_change",
+          "mid_volatility",
+          "price_range",
+          "total_volume_log",
+          "interest_change"
+        ],
+        "selected_on_validation": "MarketReference",
+        "validation_metrics": {
+          "MarketReference": {
+            "accuracy": 0.6889952153110048,
+            "brier": 0.19842465729665074,
+            "log_loss": 0.5794374985145384,
+            "samples": 836
+          },
+          "XGBoost": {
+            "accuracy": 0.6794258373205742,
+            "brier": 0.20139206726068282,
+            "log_loss": 0.5871916071981989,
+            "samples": 836
+          },
+          "LightGBM": {
+            "accuracy": 0.6746411483253588,
+            "brier": 0.20565487460236045,
+            "log_loss": 0.5981498791561709,
+            "samples": 836
+          },
+          "CatBoost": {
+            "accuracy": 0.680622009569378,
+            "brier": 0.20004484166911307,
+            "log_loss": 0.5837285645273911,
+            "samples": 836
+          },
+          "LogisticRegression": {
+            "accuracy": 0.6854066985645934,
+            "brier": 0.1990188411156749,
+            "log_loss": 0.5807661061834849,
+            "samples": 836
+          },
+          "Ensemble": {
+            "accuracy": 0.6842105263157895,
+            "brier": 0.19996187771268142,
+            "log_loss": 0.5832631863528533,
+            "samples": 836
+          }
+        },
+        "test_metrics": {
+          "MarketReference": {
+            "accuracy": 0.7228195937873357,
+            "brier": 0.18149343040621266,
+            "log_loss": 0.5404400433277546,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 599.543,
+              "net_pnl": 5.456999999999991,
+              "net_roi": 0.009101932638693123,
+              "fee_total": 15.139999999999999,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 834,
+              "excluded": 3,
+              "cost_with_fees": 612.984,
+              "net_pnl": -10.984000000000023,
+              "net_roi": -0.01791890163527926,
+              "fee_total": 14.849999999999998,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          },
+          "XGBoost": {
+            "accuracy": 0.7240143369175627,
+            "brier": 0.18768534503992299,
+            "log_loss": 0.5549131196081992,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 596.5529999999999,
+              "net_pnl": 9.446999999999989,
+              "net_roi": 0.015835977691839604,
+              "fee_total": 15.139999999999999,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 834,
+              "excluded": 3,
+              "cost_with_fees": 609.994,
+              "net_pnl": -6.994000000000023,
+              "net_roi": -0.011465686547736572,
+              "fee_total": 14.849999999999998,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          },
+          "LightGBM": {
+            "accuracy": 0.6953405017921147,
+            "brier": 0.19537202882992774,
+            "log_loss": 0.5713969549173178,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 576.033,
+              "net_pnl": 5.9669999999999925,
+              "net_roi": 0.010358781528141604,
+              "fee_total": 15.139999999999999,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 834,
+              "excluded": 3,
+              "cost_with_fees": 589.474,
+              "net_pnl": -10.474000000000022,
+              "net_roi": -0.017768383338366105,
+              "fee_total": 14.849999999999998,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          },
+          "CatBoost": {
+            "accuracy": 0.7323775388291517,
+            "brier": 0.18441744892859138,
+            "log_loss": 0.5487637608222858,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 598.7629999999999,
+              "net_pnl": 14.236999999999991,
+              "net_roi": 0.023777354312140186,
+              "fee_total": 15.139999999999999,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 834,
+              "excluded": 3,
+              "cost_with_fees": 612.204,
+              "net_pnl": -2.2040000000000255,
+              "net_roi": -0.003600107153824584,
+              "fee_total": 14.849999999999998,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          },
+          "LogisticRegression": {
+            "accuracy": 0.7311827956989247,
+            "brier": 0.18238836092360647,
+            "log_loss": 0.54506129633087,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 597.893,
+              "net_pnl": 14.106999999999992,
+              "net_roi": 0.023594522765779148,
+              "fee_total": 15.139999999999999,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 834,
+              "excluded": 3,
+              "cost_with_fees": 611.3340000000001,
+              "net_pnl": -2.3340000000000227,
+              "net_roi": -0.003817880242224418,
+              "fee_total": 14.849999999999998,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          },
+          "Ensemble": {
+            "accuracy": 0.7287933094384708,
+            "brier": 0.18572987253853052,
+            "log_loss": 0.5513233019714557,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 598.0930000000001,
+              "net_pnl": 11.90699999999999,
+              "net_roi": 0.019908275134469033,
+              "fee_total": 15.139999999999999,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 834,
+              "excluded": 3,
+              "cost_with_fees": 611.5340000000001,
+              "net_pnl": -4.534000000000024,
+              "net_roi": -0.007414142140911254,
+              "fee_total": 14.849999999999998,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          }
+        },
+        "test_start": 1796878200,
+        "test_end": 1797645000,
+        "selected_beats_market_test": false
+      },
+      "10": {
+        "status": "evaluated",
+        "minute": 10,
+        "train": 3903,
+        "validation": 836,
+        "test": 837,
+        "features": [
+          "midpoint",
+          "spread",
+          "price",
+          "volume",
+          "open_interest",
+          "log_strike",
+          "mid_change",
+          "mid_volatility",
+          "price_range",
+          "total_volume_log",
+          "interest_change"
+        ],
+        "selected_on_validation": "MarketReference",
+        "validation_metrics": {
+          "MarketReference": {
+            "accuracy": 0.7906698564593302,
+            "brier": 0.13865744288277512,
+            "log_loss": 0.4196634343962892,
+            "samples": 836
+          },
+          "XGBoost": {
+            "accuracy": 0.7918660287081339,
+            "brier": 0.14017881630944992,
+            "log_loss": 0.4234289264218178,
+            "samples": 836
+          },
+          "LightGBM": {
+            "accuracy": 0.7858851674641149,
+            "brier": 0.1451413323971297,
+            "log_loss": 0.43986407691587964,
+            "samples": 836
+          },
+          "CatBoost": {
+            "accuracy": 0.7834928229665071,
+            "brier": 0.1393122169525407,
+            "log_loss": 0.42393906134766396,
+            "samples": 836
+          },
+          "LogisticRegression": {
+            "accuracy": 0.7882775119617225,
+            "brier": 0.14252318267628825,
+            "log_loss": 0.43976312949017166,
+            "samples": 836
+          },
+          "Ensemble": {
+            "accuracy": 0.7918660287081339,
+            "brier": 0.14013536439411947,
+            "log_loss": 0.42664640011872784,
+            "samples": 836
+          }
+        },
+        "test_metrics": {
+          "MarketReference": {
+            "accuracy": 0.8279569892473119,
+            "brier": 0.12018826493428912,
+            "log_loss": 0.38192391935197734,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 699.113,
+              "net_pnl": -6.1129999999999995,
+              "net_roi": -0.008743936960119464,
+              "fee_total": 12.16,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 712,
+              "excluded": 125,
+              "cost_with_fees": 588.2239999999999,
+              "net_pnl": -19.224000000000018,
+              "net_roi": -0.032681427483407716,
+              "fee_total": 10.61,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          },
+          "XGBoost": {
+            "accuracy": 0.8267622461170848,
+            "brier": 0.12070018712648307,
+            "log_loss": 0.38475401123101965,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 697.083,
+              "net_pnl": -5.0829999999999975,
+              "net_roi": -0.007291814604573627,
+              "fee_total": 12.16,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 712,
+              "excluded": 125,
+              "cost_with_fees": 586.194,
+              "net_pnl": -18.19400000000001,
+              "net_roi": -0.031037506354551582,
+              "fee_total": 10.61,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          },
+          "LightGBM": {
+            "accuracy": 0.8100358422939068,
+            "brier": 0.12822246300549822,
+            "log_loss": 0.40319853456910476,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 684.203,
+              "net_pnl": -6.203000000000001,
+              "net_roi": -0.009066022803173914,
+              "fee_total": 12.16,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 712,
+              "excluded": 125,
+              "cost_with_fees": 573.3140000000001,
+              "net_pnl": -19.314000000000014,
+              "net_roi": -0.03368834530466727,
+              "fee_total": 10.61,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          },
+          "CatBoost": {
+            "accuracy": 0.8315412186379928,
+            "brier": 0.12069522366636146,
+            "log_loss": 0.38564527768678525,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 697.2030000000001,
+              "net_pnl": -1.2030000000000003,
+              "net_roi": -0.0017254658973068105,
+              "fee_total": 12.16,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 712,
+              "excluded": 125,
+              "cost_with_fees": 586.3140000000001,
+              "net_pnl": -14.314000000000014,
+              "net_roi": -0.02441353950272382,
+              "fee_total": 10.61,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          },
+          "LogisticRegression": {
+            "accuracy": 0.8291517323775388,
+            "brier": 0.12117297409530807,
+            "log_loss": 0.3883283225510067,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 698.963,
+              "net_pnl": -4.963000000000002,
+              "net_roi": -0.007100518911587598,
+              "fee_total": 12.16,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 712,
+              "excluded": 125,
+              "cost_with_fees": 588.0740000000001,
+              "net_pnl": -18.074000000000012,
+              "net_roi": -0.03073422732513257,
+              "fee_total": 10.61,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          },
+          "Ensemble": {
+            "accuracy": 0.8267622461170848,
+            "brier": 0.12102624409749337,
+            "log_loss": 0.38572104921251404,
+            "samples": 837,
+            "simulated_at_ask": {
+              "hypothetical_contracts": 837,
+              "excluded": 0,
+              "cost_with_fees": 697.163,
+              "net_pnl": -5.163,
+              "net_roi": -0.0074057286459551066,
+              "fee_total": 12.16,
+              "slippage_dollars": 0.0,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            },
+            "simulated_stress_2c": {
+              "hypothetical_contracts": 712,
+              "excluded": 125,
+              "cost_with_fees": 586.274,
+              "net_pnl": -18.27400000000001,
+              "net_roi": -0.03116972610076519,
+              "fee_total": 10.61,
+              "slippage_dollars": 0.02,
+              "assumption": "one hypothetical contract at archived ask, no fill guarantee; estimated fees"
+            }
+          }
+        },
+        "test_start": 1796878500,
+        "test_end": 1797645300,
+        "selected_beats_market_test": false
+      }
+    }
+  },
+  "collection_status": "partial"
+}

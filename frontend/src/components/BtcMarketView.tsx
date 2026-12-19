@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { fetchBtcCandles, fetchLiveFeed, fetchForwardAudit, BTC_STREAM_URL, type LiveFeed, fetchBtcHistory, fetchKalshiCandles, fetchHybridPrediction, fetchPredictionHistory, fetchResearchReport, type HybridPrediction, type BtcInterval, type BtcLookback } from '../api'
+import { fetchBtcCandles, fetchLiveFeed, fetchForwardAudit, BTC_STREAM_URL, type LiveFeed, fetchBtcHistory, fetchKalshiCandles, fetchHybridPrediction, fetchPredictionHistory, fetchResearchReport, fetchNeuralReport, type HybridPrediction, type BtcInterval, type BtcLookback } from '../api'
 
 import { BtcCandlestickChart } from './BtcCandlestickChart'
 import { BtcProbabilityChart } from './BtcProbabilityChart'
@@ -309,7 +309,7 @@ function ResearchComparison() {
   const result=data?.variants?.[variant]?.[minute]
   return <section className="mt-4 border-t border-neutral-800 pt-3 space-y-2">
     <div className="font-bold text-sm">Comparación de modelos · investigación offline</div>
-    <label className="text-xs">Informe: <select className="bg-neutral-900 border border-neutral-700 p-1 rounded" value={reportVersion} onChange={e=>{setReportVersion(e.target.value);setVariant('kalshi_candles')}}><option value="latest">Más reciente</option><option value="2">1.393 contratos · Kalman y contexto</option><option value="1">600 contratos · estudio inicial</option></select></label>
+    <label className="text-xs">Informe: <select className="bg-neutral-900 border border-neutral-700 p-1 rounded" value={reportVersion} onChange={e=>{setReportVersion(e.target.value);setVariant('kalshi_candles')}}><option value="latest">Más reciente</option><option value="3">2.400 contratos · comparación previa</option><option value="2">1.393 contratos · Kalman y contexto</option><option value="1">600 contratos · estudio inicial</option></select></label>
     {isError || data?.status!=='research_only' ? <div className="text-xs text-neutral-400">Informe {isError?'no disponible':'pendiente de evaluación'}.</div>:<>
       <div className="text-xs text-neutral-400">{data.observed_contracts} contratos de {data.requested_contracts} solicitados {data.collection_status==='partial'?'(recopilación parcial)':''} · {data.generated_at ? new Date(data.generated_at).toLocaleString() : ''}</div>
       <div className="text-xs text-neutral-400">Profundidad histórica: {data.depth_available?'disponible':'no disponible en esta evaluación'} · Coinbase: {data.coinbase_context_available?'disponible':'no disponible en esta evaluación'}</div>
@@ -328,6 +328,23 @@ function ResearchComparison() {
         <div className="text-xs text-neutral-400">Resultados retrospectivos de un contrato hipotético por observación, con costes estimados. No incluyen garantía de ejecución, ni son pronósticos vigentes o instrucciones para apostar.</div>
       </>:<div className="text-xs text-neutral-400">Muestra insuficiente para comparar con estos datos.</div>}
     </>}
+  </section>
+}
+
+function NeuralComparison() {
+  const {data,isError}=useQuery({queryKey:['btc-neural-report'],queryFn:fetchNeuralReport,refetchInterval:300000,retry:false})
+  const [minute,setMinute]=useState('10')
+  const result=data?.reports?.[minute]?.minutes?.[minute]
+  return <section className="mt-4 border-t border-neutral-800 pt-3 space-y-2">
+    <div className="font-bold text-sm">Redes neuronales · evaluación retrospectiva</div>
+    {data?.status==='research_only' ? <>
+      <div className="text-xs text-neutral-400">{data.contracts} contratos originales · velas cerradas · sin activación del modelo en vivo</div>
+      <div className="flex gap-2">{['5','10'].map(m=><button key={m} className={'text-xs px-2 py-1 border rounded '+(minute===m?'border-green-400':'border-neutral-700')} onClick={()=>setMinute(m)}>Minuto {m}</button>)}</div>
+      {result && <><div className="text-xs">Seleccionado en validación: {result.selected_on_validation==='MarketReference'?'Mercado':result.selected_on_validation}</div>
+      <div className="overflow-x-auto"><table className="w-full text-xs text-left whitespace-nowrap"><thead><tr><th>Modelo</th><th>Aciertos</th><th>Brier ↓</th><th>Muestra</th><th>ROI sim. +2¢</th></tr></thead>
+      <tbody>{Object.entries(result.test).map(([name,m])=><tr className="border-t border-neutral-800" key={name}><td className="py-2">{name==='MarketReference'?'Mercado':name}</td><td>{(100*m.accuracy).toFixed(2)}%</td><td>{m.brier.toFixed(4)}</td><td>{m.samples}</td><td>{m.cost_stress.net_roi==null?'—':(100*m.cost_stress.net_roi).toFixed(2)+'%'}</td></tr>)}</tbody></table></div></>}
+      <div className="text-xs text-neutral-400">DeepLOB pendiente de secuencias reales de profundidad, no se usan datos inventados. Costes estimados; no garantiza ejecución ni resultados futuros.</div>
+    </>:<div className="text-xs text-neutral-400">{isError?'Informe no disponible':'Evaluación pendiente'}</div>}
   </section>
 }
 
@@ -355,6 +372,10 @@ function LiveForecastPanel({data, isError}: {data?: LiveFeed; isError:boolean}) 
   const learned=active && data?.learned?.ticker===data?.market?.ticker &&
     data?.learned && now-data.learned.generated_at<=25 ? data.learned:null
   const pct=(n:number)=>(100*n).toFixed(1)+'%'
+  const agreement=active&&forecast?data?.agreement:null
+  const audit=useQuery({queryKey:['btc-forward-audit'],queryFn:fetchForwardAudit,refetchInterval:60000,retry:false})
+  const minute=data?.market?Math.min(14,Math.max(0,Math.floor((now-Date.parse(data.market.open_time)/1000)/60))):null
+  const evidence=audit.data?.metrics.find(m=>m.model==='gbm'&&m.minute===minute)
   return <section className="shrink-0 border-b border-neutral-800 bg-neutral-950 p-4 space-y-3">
     <div className="font-bold text-white">PRONÓSTICO CONTINUO · CIERRE DEL CONTRATO 15M</div>
     <div className="text-xs text-neutral-400">Actualización objetivo: 1 s (modelo estadístico), 15 s (XGBoost). Estimaciones experimentales, no órdenes.</div>
@@ -370,11 +391,20 @@ function LiveForecastPanel({data, isError}: {data?: LiveFeed; isError:boolean}) 
     <div className="text-xs text-neutral-400">XGBoost: esperando modelo entrenado e información suficiente.</div>}
     {forecast?.brti_yes != null ? <div className="rounded border border-cyan-800 p-3 text-sm"><div className="font-semibold text-cyan-300">BRTI · modelo del promedio de liquidación</div><div>YES {pct(forecast.brti_yes)} · NO {pct(1-forecast.brti_yes)}</div><div className="text-xs text-neutral-400">Experimental, volatilidad Coinbase; aún sin calibración prospectiva.</div></div> :
     <div className="text-xs text-neutral-400">Modelo BRTI: esperando índice oficial y datos suficientes.</div>}
+    <div className="rounded border border-neutral-700 p-3 space-y-1 text-xs">
+      <div className="text-sm font-semibold">Calidad de la evidencia · minuto {minute??'—'}</div>
+      <div className={agreement?.status==='agreement'?'text-neutral-300':'text-yellow-400'}>{!agreement || agreement.status==='unavailable'?'Datos insuficientes':agreement.status==='insufficient_models'?'Solo un modelo disponible · no se puede comparar':agreement.status==='disagreement'?'Modelos en desacuerdo · incertidumbre elevada':'Modelos coinciden · no significa certeza'}</div>
+      {agreement?.spread!=null&&<div>{agreement.models} modelos · rango YES {pct(agreement.min_yes!)}–{pct(agreement.max_yes!)} · dispersión {(100*agreement.spread).toFixed(1)} puntos</div>}
+      {evidence&&evidence.samples>0?<div>Acierto prospectivo GBM: {pct(evidence.accuracy)} · {evidence.samples} contratos {evidence.accuracy_interval_95?'· IC 95% '+pct(evidence.accuracy_interval_95[0])+'–'+pct(evidence.accuracy_interval_95[1]):''}</div>:<div>Precisión prospectiva: sin resultados liquidados suficientes para este minuto.</div>}
+      {(!evidence||evidence.samples<100)&&<div className="text-yellow-400">Confianza estadística no establecida (menos de 100 observaciones por minuto).</div>}
+      <div className="text-neutral-400">La dispersión es descriptiva y el intervalo corresponde al acierto observado, no a la probabilidad del contrato actual.</div>
+      {data?.context?.kalshi_auth_configured===false&&<div className="text-yellow-400">BRTI: credenciales de lectura de Kalshi no configuradas en el servidor.</div>}
+    </div>
     <div className="grid grid-cols-2 gap-2 text-xs">
       <div className="border border-neutral-800 rounded p-2">Índice BRTI: {active && data?.context?.brti && now-data.context.brti.event_at<=10 ? usd(data.context.brti.price):'Sin datos vigentes'}</div>
       <div className="border border-neutral-800 rounded p-2">Kraken BTC/USD: {active && data?.context?.kraken && now-data.context.kraken.event_at<=10? usd(data.context.kraken.mid):'Sin datos vigentes'}</div>
       <div className="border border-neutral-800 rounded p-2">Diferencia Kraken − Coinbase: {active && data?.context?.cross_exchange_spread!=null && data.context.kraken && now-data.context.kraken.event_at<=10? usd(data.context.cross_exchange_spread):'—'}</div>
-      <div className="border border-neutral-800 rounded p-2">Desequilibrio de libro YES/NO: {active && data?.context?.book && now-data.context.book.received_at<=15?(100*data.context.book.imbalance).toFixed(1)+'%':'Sin libro vigente'}</div>
+      <div className="border border-neutral-800 rounded p-2">Desequilibrio de libro YES/NO ({data?.context?.book?.source==='rest'?'REST':'stream'}): {active && data?.context?.book && now-data.context.book.received_at<=15?(100*data.context.book.imbalance).toFixed(1)+'%':'Sin libro vigente'}</div>
       <div className="border border-neutral-800 rounded p-2">Régimen volatilidad: {forecast?.regime?({high:'Alta',normal:'Normal',low:'Baja'}[forecast.regime.label]??forecast.regime.label)+' · '+forecast.regime.ratio.toFixed(2)+'×':'—'}</div>
       <div className="border border-neutral-800 rounded p-2">Promedio oficial último minuto: {active && data?.context?.brti_1hz?.final_minute && now-data.context.brti_1hz.event_at<=3?usd(data.context.brti_1hz.final_minute.average)+' · '+data.context.brti_1hz.final_minute.count+'/60':'—'}</div>
     </div>
@@ -424,13 +454,15 @@ function StreamingLivePanels() {
 
 function ForwardAuditPanel() {
   const {data,isError}=useQuery({queryKey:['btc-forward-audit'],queryFn:fetchForwardAudit,refetchInterval:60000,retry:false})
-  const rows=data?.metrics.filter(m=>[1,5,10,14].includes(m.minute))??[]
+  const [selectedMinute,setSelectedMinute]=useState(10)
+  const rows=data?.metrics.filter(m=>m.minute===selectedMinute)??[]
   return <section className="p-4 border-b border-neutral-800 text-sm space-y-2">
     <div className="font-bold">VALIDACIÓN PROSPECTIVA · RESULTADOS OFICIALES</div>
     <div className="text-xs text-neutral-400">Un registro previo al cierre por minuto y contrato; sin reconstrucción posterior. Últimos 30 días.</div>
     {isError?<div className="text-yellow-400 text-xs">Auditoría no disponible</div>:<div>{data?.contracts??0} contratos · {data?.snapshots??0} registros · {data?.settled??0} registros liquidados</div>}
-    {rows.length>0?<div className="overflow-auto"><table className="w-full text-xs"><thead><tr><th>Modelo</th><th>Min</th><th>N</th><th>Aciertos</th><th>Brier ↓</th></tr></thead><tbody>{rows.map(r=><tr key={r.model+'-'+r.minute} className="border-t border-neutral-800 text-center"><td>{r.model}</td><td>{r.minute}</td><td>{r.samples}</td><td>{(100*r.accuracy).toFixed(1)}%</td><td>{r.brier.toFixed(3)}</td></tr>)}</tbody></table></div>:<div className="text-neutral-400 text-xs">Aún no hay suficientes resultados oficiales en los minutos de comparación.</div>}
-    <div className="text-xs text-neutral-500">Las muestras pueden variar por modelo; no son ganancias ni garantía de futuros aciertos.</div>
+    <label className="text-xs">Minuto: <select className="bg-neutral-900 border border-neutral-700 rounded p-1" value={selectedMinute} onChange={e=>setSelectedMinute(Number(e.target.value))}>{Array.from({length:15},(_,i)=><option key={i} value={i}>{i}</option>)}</select></label>
+    {rows.length>0?<div className="overflow-auto"><table className="w-full text-xs whitespace-nowrap"><thead><tr><th>Modelo</th><th>N</th><th>Aciertos</th><th>IC 95%</th><th>Brier ↓</th><th>Mercado pareado</th><th>ROI sim.</th><th>Estrés +2¢</th></tr></thead><tbody>{rows.map(r=><tr key={r.model+'-'+r.minute} className="border-t border-neutral-800 text-center"><td>{r.model}</td><td>{r.samples}</td><td>{(100*r.accuracy).toFixed(1)}%</td><td>{r.accuracy_interval_95?r.accuracy_interval_95.map(v=>(100*v).toFixed(1)+'%').join('–'):'—'}</td><td>{r.brier.toFixed(3)}</td><td>{r.market_accuracy_matched!=null?(100*r.market_accuracy_matched).toFixed(1)+'% ('+r.matched_market_samples+')':'—'}</td><td>{r.simulation?.net_roi!=null?(100*r.simulation.net_roi).toFixed(1)+'%':'—'}</td><td>{r.simulation?.stress_roi!=null?(100*r.simulation.stress_roi).toFixed(1)+'%':'—'}</td></tr>)}</tbody></table></div>:<div className="text-neutral-400 text-xs">Aún no hay suficientes resultados oficiales en los minutos de comparación.</div>}
+    <div className="text-xs text-neutral-500">Mercado pareado compara los mismos contratos. Simulación: un contrato hipotético al ask capturado, comisiones estimadas, sin garantía de ejecución; no sumar minutos distintos. No son beneficios reales.</div>
   </section>
 }
 
@@ -523,6 +555,7 @@ export function BtcMarketView() {
         <HybridHistory source="kalshi" />
         <CoinbaseHybrid />
         <ResearchComparison />
+        <NeuralComparison />
         {(() => {
   const p = Array.from(
     new Map((candles ?? [])

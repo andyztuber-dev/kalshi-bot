@@ -233,7 +233,12 @@ def context(ticker, now, coinbase=None):
     per_second=index_tick if index_tick and recent(index_tick["event_at"],now,3) else None
     k=kraken if kraken and recent(kraken["event_at"],now) else None
     depth=book.context(now) if book and book.ticker==ticker else None
-    return {"brti":index,"brti_1hz":per_second,"kraken":k,"book":depth,
+    if depth:
+        depth["source"]="websocket"
+    elif ticker:
+        from backend.btcmarket.orderbook import cached_public_depth
+        depth=cached_public_depth(ticker,now)
+    return {"kalshi_auth_configured":kalshi_credentials_present(),"brti":index,"brti_1hz":per_second,"kraken":k,"book":depth,
             "cross_exchange_spread": k["mid"]-coinbase if k and coinbase else None}
 
 def start():

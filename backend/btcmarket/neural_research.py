@@ -63,16 +63,16 @@ def read_sequences(rows):
                 result.append(row);tensors.append(seq)
     return pd.DataFrame(result),np.stack(tensors) if tensors else np.empty((0,STEPS,LEVELS*4))
 
-def candidates(torch):
+def candidates(torch, steps=STEPS, width=40, depth=True):
     nn=torch.nn
     class LSTM(nn.Module):
         def __init__(self):
-            super().__init__();self.lstm=nn.LSTM(40,32,batch_first=True);self.head=nn.Linear(32,1)
+            super().__init__();self.lstm=nn.LSTM(width,32,batch_first=True);self.head=nn.Linear(32,1)
         def forward(self,x):
             return self.head(self.lstm(x)[0][:,-1]).squeeze(-1)
     class Transformer(nn.Module):
         def __init__(self):
-            super().__init__();self.project=nn.Linear(40,32);self.pos=nn.Parameter(torch.zeros(1,STEPS,32))
+            super().__init__();self.project=nn.Linear(width,32);self.pos=nn.Parameter(torch.zeros(1,steps,32))
             self.encoder=nn.TransformerEncoder(nn.TransformerEncoderLayer(32,4,64,batch_first=True),2);self.head=nn.Linear(32,1)
         def forward(self,x):
             return self.head(self.encoder(self.project(x)+self.pos)[:,-1]).squeeze(-1)
@@ -85,11 +85,14 @@ def candidates(torch):
         def forward(self,x):
             b,t,f=x.shape;y=self.conv(x.reshape(b*t,1,f)).reshape(b,t,64)
             return self.head(self.lstm(y)[0][:,-1]).squeeze(-1)
-    return {"LSTM":LSTM,"Transformer":Transformer,"DeepLOB_inspired":DeepLOBInspired}
+    result={"LSTM":LSTM,"Transformer":Transformer}
+    if depth:
+        result["DeepLOB_inspired"]=DeepLOBInspired
+    return result
 
-def evaluate_sequences(rows,x):
+def evaluate_sequences(rows,x,depth=True):
     if len(rows)<300 or rows.ticker.nunique()<300:
-        return {"status":"insufficient_observed_depth","contracts":int(rows.ticker.nunique()) if "ticker" in rows else 0}
+        return {"status":"insufficient_observed_depth" if depth else "insufficient_candle_sequences","contracts":int(rows.ticker.nunique()) if "ticker" in rows else 0}
     import torch
     torch.set_num_threads(1)
     split=split_contracts(rows); report={}
@@ -104,7 +107,7 @@ def evaluate_sequences(rows,x):
         yy=torch.tensor(rows.target.to_numpy(),dtype=torch.float32)
         pval={"MarketReference":rows.iloc[va].midpoint.to_numpy()}
         ptest={"MarketReference":rows.iloc[te].midpoint.to_numpy()}
-        for name, cls in candidates(torch).items():
+        for name, cls in candidates(torch,steps=x.shape[1],width=x.shape[2],depth=depth).items():
             torch.manual_seed(42);model=cls();optimizer=torch.optim.Adam(model.parameters(),lr=.001)
             for epoch in range(12):
                 model.train()
@@ -117,15 +120,43 @@ def evaluate_sequences(rows,x):
         vm={k:metrics(rows.iloc[va].target,p) for k,p in pval.items()}
         tm={k:{**metrics(rows.iloc[te].target,p),"cost_stress":net_cost_test(rows.iloc[te],p,.02)} for k,p in ptest.items()}
         report[str(minute)]={"validation":vm,"test":tm,"selected_on_validation":min(vm,key=lambda k:vm[k]["brier"])}
-    return {"status":"research_only","contracts":int(rows.ticker.nunique()),"minutes":report,"simulation":True}
+    return {"status":"research_only","contracts":int(rows.ticker.nunique()),"minutes":report,"simulation":True,"input":"observed_depth" if depth else "closed_candle_checkpoints","deepLOB_requires_depth":not depth}
+
+def candle_sequences(rows, minute):
+    """Real archived 1/5/10-minute checkpoints; no later checkpoint enters any sequence."""
+    from backend.btcmarket.research_dataset import FEATURES,MINUTES
+    required=[m for m in MINUTES if m<=minute]
+    result=[]; tensors=[]
+    for _, group in rows.groupby("ticker"):
+        sample=group[group.minute.isin(required)].sort_values("minute")
+        if list(sample.minute)!=required:
+            continue
+        arr=sample[list(FEATURES)].to_numpy(dtype=np.float32)
+        if not np.isfinite(arr).all():continue
+        result.append(sample.iloc[-1].to_dict());tensors.append(arr)
+    return pd.DataFrame(result),np.stack(tensors) if tensors else np.empty((0,len(required),len(FEATURES)))
+
+def evaluate_candles(rows):
+    result={}
+    for minute in (5,10):
+        sample,x=candle_sequences(rows,minute)
+        report=evaluate_sequences(sample,x,depth=False)
+        result[str(minute)]=report
+    return {"status":"research_only","source":"Kalshi historical completed candle checkpoints, not depth",
+            "contracts":int(rows.ticker.nunique()),"reports":result,"simulation":True,
+            "note":"Sparse true 1/5/10 minute sequences; no claimed intrasecond predictive performance. DeepLOB requires separate historical depth."}
+
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument("--cache",required=True);p.add_argument("--report",required=True)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("--cache",required=True);p.add_argument("--report",required=True);p.add_argument("--candle-checkpoints",action="store_true",help="LSTM and Transformer on real 1/5/10-minute sequences; excludes DeepLOB")
     args=p.parse_args()
     entries=[json.loads(line) for line in Path(args.cache).read_text().splitlines()]
     rows=pd.DataFrame([r for e in entries for r in e["rows"]]).drop_duplicates(["ticker","minute"])
-    rows,x=read_sequences(rows)
-    result=evaluate_sequences(rows,x)
+    if args.candle_checkpoints:
+        result=evaluate_candles(rows)
+    else:
+        rows,x=read_sequences(rows)
+        result=evaluate_sequences(rows,x)
     Path(args.report).write_text(json.dumps(result,indent=2,allow_nan=False))
     print(result["status"])
 if __name__=="__main__":main()
