@@ -1,0 +1,151 @@
+{
+  "status": "research_only",
+  "simulation": true,
+  "target": "BTC-USD direction from completed candle to close 900 seconds later",
+  "generated_at": "2026-12-19T02:17:32.140546+00:00",
+  "raw_candles": 43200,
+  "first_candle": 1795054560,
+  "last_candle": 1797646500,
+  "train": 25860,
+  "calibration": 6453,
+  "selection": 286,
+  "test": 432,
+  "test_rolling": 6469,
+  "selected_on_validation": "Neutral_50",
+  "validation_metrics": {
+    "Neutral_50": {
+      "samples": 286,
+      "accuracy": null,
+      "brier": 0.25,
+      "log_loss": 0.6931471805599454
+    },
+    "Historical_rate": {
+      "samples": 286,
+      "accuracy": 0.4825174825174825,
+      "brier": 0.2510698877002757,
+      "log_loss": 0.6952882508558107
+    },
+    "Current_ensemble": {
+      "samples": 286,
+      "accuracy": 0.5034965034965035,
+      "brier": 0.2514265253032997,
+      "log_loss": 0.696033794310782
+    },
+    "XGBoost_calibrated": {
+      "samples": 286,
+      "accuracy": 0.4825174825174825,
+      "brier": 0.25076263713619223,
+      "log_loss": 0.6946730038932967
+    },
+    "LightGBM_calibrated": {
+      "samples": 286,
+      "accuracy": 0.4825174825174825,
+      "brier": 0.25064534698183305,
+      "log_loss": 0.6944382449269867
+    },
+    "Logistic_calibrated": {
+      "samples": 286,
+      "accuracy": 0.513986013986014,
+      "brier": 0.25024861816781535,
+      "log_loss": 0.6936446034637829
+    },
+    "Calibrated_ensemble": {
+      "samples": 286,
+      "accuracy": 0.4825174825174825,
+      "brier": 0.2505321671436978,
+      "log_loss": 0.6942118689508725
+    }
+  },
+  "test_metrics": {
+    "Neutral_50": {
+      "samples": 432,
+      "accuracy": null,
+      "brier": 0.25,
+      "log_loss": 0.6931471805599453
+    },
+    "Historical_rate": {
+      "samples": 432,
+      "accuracy": 0.5416666666666666,
+      "brier": 0.24875058094361396,
+      "log_loss": 0.690647257837066
+    },
+    "Current_ensemble": {
+      "samples": 432,
+      "accuracy": 0.5254629629629629,
+      "brier": 0.25169054236590055,
+      "log_loss": 0.696607019199829
+    },
+    "XGBoost_calibrated": {
+      "samples": 432,
+      "accuracy": 0.5416666666666666,
+      "brier": 0.24898816948300856,
+      "log_loss": 0.6911229970264787
+    },
+    "LightGBM_calibrated": {
+      "samples": 432,
+      "accuracy": 0.5416666666666666,
+      "brier": 0.24891990838718925,
+      "log_loss": 0.6909863532543838
+    },
+    "Logistic_calibrated": {
+      "samples": 432,
+      "accuracy": 0.5416666666666666,
+      "brier": 0.24847982657025844,
+      "log_loss": 0.6901056380851626
+    },
+    "Calibrated_ensemble": {
+      "samples": 432,
+      "accuracy": 0.5439814814814815,
+      "brier": 0.24876089131357382,
+      "log_loss": 0.6906681690913539
+    }
+  },
+  "rolling_test_metrics": {
+    "Neutral_50": {
+      "samples": 6469,
+      "accuracy": null,
+      "brier": 0.25,
+      "log_loss": 0.6931471805599452
+    },
+    "Historical_rate": {
+      "samples": 6469,
+      "accuracy": 0.5149172978822074,
+      "brier": 0.24979945410476795,
+      "log_loss": 0.6927460802565162
+    },
+    "Current_ensemble": {
+      "samples": 6469,
+      "accuracy": 0.5124439635183181,
+      "brier": 0.25086223189027484,
+      "log_loss": 0.694910260632108
+    },
+    "XGBoost_calibrated": {
+      "samples": 6469,
+      "accuracy": 0.5149172978822074,
+      "brier": 0.2497895631980433,
+      "log_loss": 0.6927262704466277
+    },
+    "LightGBM_calibrated": {
+      "samples": 6469,
+      "accuracy": 0.5149172978822074,
+      "brier": 0.24970497639303219,
+      "log_loss": 0.6925569940048635
+    },
+    "Logistic_calibrated": {
+      "samples": 6469,
+      "accuracy": 0.532848972020405,
+      "brier": 0.24904991787458344,
+      "log_loss": 0.691245744424658
+    },
+    "Calibrated_ensemble": {
+      "samples": 6469,
+      "accuracy": 0.5172360488483537,
+      "brier": 0.249478361571346,
+      "log_loss": 0.6921034750879264
+    }
+  },
+  "test_beats_neutral": false,
+  "test_beats_current": true,
+  "production_model_unchanged": true,
+  "caution": "Retrospective, not independent prospective performance. Even nonoverlapping windows may be serially correlated."
+}

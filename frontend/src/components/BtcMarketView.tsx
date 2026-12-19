@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { fetchBtcCandles, fetchLiveFeed, fetchForwardAudit, BTC_STREAM_URL, type LiveFeed, fetchBtcHistory, fetchKalshiCandles, fetchHybridPrediction, fetchPredictionHistory, fetchResearchReport, fetchNeuralReport, type HybridPrediction, type BtcInterval, type BtcLookback } from '../api'
+import { fetchBtcCandles, fetchLiveFeed, fetchForwardAudit, BTC_STREAM_URL, type LiveFeed, fetchBtcHistory, fetchKalshiCandles, fetchHybridPrediction, fetchPredictionHistory, fetchResearchReport, fetchNeuralReport, fetchDirectionReport, fetchDirectionAudit, type HybridPrediction, type BtcInterval, type BtcLookback } from '../api'
 
 import { BtcCandlestickChart } from './BtcCandlestickChart'
 import { BtcProbabilityChart } from './BtcProbabilityChart'
@@ -348,6 +348,23 @@ function NeuralComparison() {
   </section>
 }
 
+function DirectionEvidence() {
+  const offline=useQuery({queryKey:['btc-direction-report'],queryFn:fetchDirectionReport,refetchInterval:300000,retry:false})
+  const live=useQuery({queryKey:['btc-direction-audit'],queryFn:fetchDirectionAudit,refetchInterval:60000,retry:false})
+  const r=offline.data,a=live.data
+  const pct=(v:number|null|undefined)=>v==null?'—':(v*100).toFixed(2)+'%'
+  return <section className="border-t border-neutral-800 pt-3 space-y-2 text-xs">
+    <div className="font-semibold text-sm">Evidencia · horizonte completo de 15 minutos</div>
+    {r?.status==='research_only'&&<>
+      <div>{r.raw_candles?.toLocaleString()} velas reales · {r.test} ventanas de prueba sin solapamiento</div>
+      <div className={r.test_beats_neutral?'text-neutral-300':'text-yellow-400'}>{r.test_beats_neutral?'El candidato seleccionado superó la referencia neutral en esta prueba retrospectiva.':'La validación no demuestra ventaja predictiva sobre el 50% neutral.'}</div>
+      <div className="text-neutral-400">Selección previa a prueba: {r.selected_on_validation==='Neutral_50'?'Referencia neutral (sin dirección)':r.selected_on_validation}</div>
+      <details><summary className="cursor-pointer">Comparar modelos históricos</summary><div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-left"><thead><tr><th>Modelo</th><th>Aciertos</th><th>Brier ↓</th></tr></thead><tbody>{Object.entries(r.test_metrics??{}).map(([name,m])=><tr key={name} className="border-t border-neutral-800"><td className="py-1">{name}</td><td>{pct(m.accuracy)}</td><td>{m.brier?.toFixed(4)??'—'}</td></tr>)}</tbody></table></div></details>
+    </>}
+    {a?.status==='ok'?<div className="space-y-1"><div>En vivo · {a.records} pronósticos guardados · {a.pending} pendientes</div><div>Aciertos en ventanas sin solapamiento: {pct(a.nonoverlapping.accuracy)} · {a.nonoverlapping.samples} liquidadas · Brier {a.nonoverlapping.brier?.toFixed(4)??'—'}</div><div className="text-neutral-400">Todas las ventanas móviles: {pct(a.rolling.accuracy)} · {a.rolling.samples} liquidadas (solapadas)</div>{a.nonoverlapping.samples<100&&<div className="text-yellow-400">Muestra prospectiva aún insuficiente.</div>}</div>:<div className="text-neutral-400">Auditoría prospectiva pendiente.</div>}
+  </section>
+}
+
 function CoinbaseHybrid() {
   const {data,isError}=useQuery({queryKey:['coinbase-hybrid'],queryFn:()=>fetchHybridPrediction('coinbase'),refetchInterval:5000,retry:false})
   const [now,setNow]=useState(Date.now()/1000)
@@ -367,6 +384,7 @@ function CoinbaseHybrid() {
     </>:<div className="text-yellow-400">Esperando pronóstico actualizado del último minuto cerrado.</div>}
     {data?.validation&&<ValidationMetrics model={data}/>}
     <div className="text-xs text-neutral-400">Predice dirección de BTC-USD, no la liquidación del contrato Kalshi. No es una orden ni una garantía de acierto.</div>
+    <DirectionEvidence />
   </section>
 }
 

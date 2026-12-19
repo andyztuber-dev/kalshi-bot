@@ -525,6 +525,17 @@ async def btc_live_learned_job():
     await refresh_learned()
 
 
+async def btc_direction_backfill_job():
+    from backend.btcmarket.candles import backfill_direction_history
+    await backfill_direction_history()
+
+
+async def btc_rolling_direction_settle_job():
+    """Evaluate saved direction forecasts independently of dashboard visitors."""
+    from backend.btcmarket.direction_audit import settle
+    await asyncio.to_thread(settle)
+
+
 async def btc_rolling_direction_job():
     """Capture each new 15-minute Coinbase direction forecast; no orders."""
     from backend.api.btc_routes import get_hybrid
@@ -896,6 +907,8 @@ def start_scheduler():
             (btc_live_learned_job, 15, "btc_live_learned"),
             (btc_first_minute_job, 10, "btc_first_minute"),
             (btc_rolling_direction_job, 15, "btc_rolling_direction"),
+            (btc_rolling_direction_settle_job, 60, "btc_rolling_direction_settle"),
+            (btc_direction_backfill_job, 60, "btc_direction_backfill"),
         ):
             scheduler.add_job(job, IntervalTrigger(seconds=seconds), id=job_id,
                               replace_existing=True, max_instances=1, coalesce=True)

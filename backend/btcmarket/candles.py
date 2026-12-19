@@ -347,3 +347,33 @@ async def poll_live_price() -> Optional[float]:
         db.close()
 
     return price
+
+# Gradual backfill for the direction model, independent of quote and chart refresh.
+_direction_backfill_attempts = {}
+
+async def backfill_direction_history():
+    """Repair one bounded historical 299-minute block per run, no invented data."""
+    import asyncio
+    import time
+    now = int(time.time() // 60)*60
+    floor = now - 7*86400
+    # Do not contend with the immediate five-minute candle reconciler.
+    ceiling = now - 5*60
+    available = await asyncio.to_thread(get_cached_candles,60,timedelta(days=7))
+    seen = {r["time"] for r in available if r["volume"]>0 and r["close"]>0}
+    for end in range(ceiling,floor,-299*60):
+        start=max(floor,end-299*60)
+        if all(t in seen for t in range(start,end,60)):
+            continue
+        key=start//(299*60)
+        if now-_direction_backfill_attempts.get(key,0)<3600:
+            continue
+        _direction_backfill_attempts[key]=now
+        rows=await _fetch_coinbase_window(datetime.fromtimestamp(start,timezone.utc),
+                                          datetime.fromtimestamp(end,timezone.utc),60)
+        closed=[r for r in rows if r["open_time"].replace(tzinfo=timezone.utc).timestamp()<end and r["volume"]>0]
+        def save():
+            with SessionLocal() as db:
+                return _upsert_candles(db,closed,60)
+        return await asyncio.to_thread(save)
+    return 0

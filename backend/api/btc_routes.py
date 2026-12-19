@@ -474,6 +474,26 @@ async def research_report(version: str = "latest"):
         return {"status": "invalid_report", "simulation": True}
 
 
+@router.get("/direction-report")
+async def direction_report():
+    import json
+    from pathlib import Path
+    path=Path(__file__).resolve().parents[1]/"btcmarket/artifacts/direction_report_v1.json"
+    try:
+        data=json.loads(path.read_text(encoding="utf-8"))
+        if data.get("status")=="research_only" and data.get("simulation") is True:
+            return data
+    except (OSError,ValueError):
+        pass
+    return {"status":"pending","simulation":True}
+
+
+@router.get("/direction-audit")
+async def direction_audit():
+    from backend.btcmarket.direction_audit import report
+    return await asyncio.to_thread(report)
+
+
 @router.get("/neural-report")
 async def neural_report():
     """Offline neural comparison, never promotes a production model."""

@@ -226,3 +226,13 @@ export async function fetchNeuralReport(): Promise<NeuralReport> {
   const {data} = await api.get<NeuralReport>('/btc/neural-report')
   return data
 }
+
+type DirectionMetric = {samples:number;accuracy:number|null;brier:number|null}
+export type DirectionReport = {status:string;raw_candles?:number;test?:number;test_rolling?:number;selected_on_validation?:string;test_beats_neutral?:boolean;test_metrics?:Record<string,DirectionMetric>}
+export type DirectionAudit = {status:string;records:number;pending:number;rolling:DirectionMetric;nonoverlapping:DirectionMetric}
+export async function fetchDirectionReport():Promise<DirectionReport>{
+  const {data}=await api.get<DirectionReport>('/btc/direction-report');return data
+}
+export async function fetchDirectionAudit():Promise<DirectionAudit>{
+  const {data}=await api.get<DirectionAudit>('/btc/direction-audit');return data
+}
