@@ -367,6 +367,77 @@ Sin ventaja predictiva demostrada.
         )}
         <HybridChart target={marketData?.market?.floor_strike} />
         <HybridHistory />
+        {(() => {
+  const p = Array.from(
+    new Map((candles ?? [])
+      .filter(c => Number.isFinite(c.close) && c.close > 0)
+      .map(c => [c.time, c])).values()
+  ).sort((a,b) => a.time-b.time)
+
+  if (p.length < 50) return null
+
+  const prices = p.map(c => c.close)
+  const last = prices[prices.length-1]
+
+  const ema = (n: number) =>
+    prices.reduce((a,b) =>
+      a + (b-a)*2/(n+1))
+
+  const changes = prices.slice(-15)
+    .slice(1).map((v,i) =>
+      v-prices[prices.length-15+i])
+
+  const gain = changes.reduce(
+    (a,b) => a+Math.max(b,0),0)
+  const loss = changes.reduce(
+    (a,b) => a+Math.max(-b,0),0)
+
+  const rsi = gain+loss > 0
+    ? 100*gain/(gain+loss) : 50
+
+  const macd = ema(12)-ema(26)
+  const recent = p.slice(-50)
+  const volume = recent.reduce(
+    (a,c) => a+Math.max(0,c.volume),0)
+
+  const vwap = volume > 0
+    ? recent.reduce((a,c) =>
+        a+c.close*Math.max(0,c.volume),0)/volume
+    : last
+
+  const indicators = [
+    ['RSI 14', rsi.toFixed(2)],
+    ['MACD', macd.toFixed(2)],
+    ['EMA 9', usd(ema(9))],
+    ['EMA 21', usd(ema(21))],
+    ['EMA 50', usd(ema(50))],
+    ['VWAP 50', usd(vwap)]
+  ]
+
+  return (
+    <section className="mt-4 space-y-3">
+      <div className="font-bold text-white">
+        INDICADORES TECNICOS BTC
+      </div>
+      <div className="text-xs text-neutral-400">
+        Intervalo: {interval}
+      </div>
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+        {indicators.map(([name,value]) => (
+          <div key={name}
+            className="rounded-xl border border-neutral-800 bg-neutral-900 p-3">
+            <div className="text-xs text-neutral-400">
+              {name}
+            </div>
+            <div className="text-xl font-bold text-white">
+              {value}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+})()}
       </div>
 
 
