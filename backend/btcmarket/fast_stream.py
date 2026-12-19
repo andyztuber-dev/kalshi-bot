@@ -51,7 +51,7 @@ async def recover_trades(session):
     cursor = None
     cutoff = time.time()-960
     for _ in range(100):
-        params = {"limit":100}
+        params = {"limit":1000}
         if cursor: params["after"]=cursor
         async with session.get("https://api.exchange.coinbase.com/products/BTC-USD/trades",params=params,timeout=aiohttp.ClientTimeout(total=8)) as resp:
             resp.raise_for_status()
@@ -63,7 +63,11 @@ async def recover_trades(session):
             q=float(r["size"])
             if q>0 and math.isfinite(q) and r["side"] in ("buy","sell"):
                 recovered[int(r["trade_id"])]=(t,q if r["side"]=="sell" else -q,int(r["trade_id"]))
-        if min(r[0] for r in recovered.values())<=cutoff or not cursor: break
+        if recovered:
+            merged = {**recovered, **{r[2]:r for r in trades}}
+            trades.clear()
+            trades.extend(sorted(merged.values(),key=lambda r:r[2])[-100000:])
+        if (recovered and min(r[0] for r in recovered.values())<=cutoff) or not cursor: break
         await asyncio.sleep(.15)
     recovered.update({r[2]:r for r in trades})
     trades.clear()
