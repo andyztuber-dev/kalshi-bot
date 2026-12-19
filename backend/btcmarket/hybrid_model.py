@@ -1,3 +1,7 @@
+import asyncio
+from datetime import datetime
+
+import httpx
 import numpy as np
 import pandas as pd
 
@@ -154,8 +158,6 @@ def predict(models, weights, candles):
         "down": round((1 - float(probability)) * 100, 2),
         "experimental": True
     }
-import httpx
-
 KALSHI_API = "https://external-api.kalshi.com/trade-api/v2"
 
 async def fetch_kalshi_history(limit=200):
@@ -202,96 +204,142 @@ async def fetch_kalshi_candles(ticker, start, end):
         response.raise_for_status()
 
         return response.json().get("candlesticks", [])
-def kalshi_features(candle):
+KALSHI_FEATURES = (
+    "yes_bid", "yes_ask", "no_bid", "no_ask", "midpoint", "spread",
+    "price", "volume", "open_interest", "log_strike",
+)
+
+
+def market_window(market):
+    """Only ordinary 15-minute contracts with a known strike."""
+    try:
+        start = int(datetime.fromisoformat(market["open_time"].replace("Z", "+00:00")).timestamp())
+        end = int(datetime.fromisoformat(market["close_time"].replace("Z", "+00:00")).timestamp())
+        strike = float(market["floor_strike"])
+        if end - start == 900 and np.isfinite(strike) and strike > 0:
+            return start, end, strike
+    except (KeyError, TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
+def kalshi_features(candle, strike):
+    """Identical first-minute features for training and inference; no closing data."""
     try:
         bid = float(candle["yes_bid"]["close_dollars"])
         ask = float(candle["yes_ask"]["close_dollars"])
         price = float(candle["price"]["close_dollars"])
         volume = float(candle["volume_fp"])
         interest = float(candle["open_interest_fp"])
-
-        if not 0 <= bid <= ask <= 1:
+        strike = float(strike)
+        if not (0 <= bid <= ask <= 1 and 0 <= price <= 1
+                and volume >= 0 and interest >= 0 and strike > 0):
             return None
-
-        values = {
-            "midpoint": (bid + ask) / 2,
-            "spread": ask - bid,
-            "price": price,
-            "volume": np.log1p(volume),
-            "open_interest": np.log1p(interest)
-        }
-
-        if not all(np.isfinite(v) for v in values.values()):
-            return None
-
-        return values
-
-    except (KeyError, TypeError, ValueError):
+        values = dict(zip(KALSHI_FEATURES, (
+            bid, ask, 1 - ask, 1 - bid, (bid + ask) / 2, ask - bid,
+            price, np.log1p(volume), np.log1p(interest), np.log(strike),
+        )))
+        return values if all(np.isfinite(v) for v in values.values()) else None
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
-import asyncio
-from datetime import datetime
 
-async def build_kalshi_dataset(limit=200):
-    markets = await fetch_kalshi_history(limit)
-    records = []
 
-    for market in markets:
-        if market.get("result") not in ("yes", "no"):
-            continue
-
-        start = int(datetime.fromisoformat(
-            market["open_time"].replace("Z", "+00:00")
-        ).timestamp())
-
-        end = int(datetime.fromisoformat(
-            market["close_time"].replace("Z", "+00:00")
-        ).timestamp())
-
-        if end - start != 900:
-            continue
-
-        try:
-            candles = await fetch_kalshi_candles(
-                market["ticker"], start, start + 60
-            )
-        except httpx.HTTPError:
-            await asyncio.sleep(2)
-            continue
-
-        for candle in candles:
-            if candle.get("end_period_ts") != start + 60:
-                continue
-
-            features = kalshi_features(candle)
-
+def first_minute_features(market, candles):
+    window = market_window(market)
+    if window is None:
+        return None
+    start, _, strike = window
+    for candle in candles:
+        if candle.get("end_period_ts") == start + 60:
+            features = kalshi_features(candle, strike)
             if features is not None:
-                records.append({
-                    **features,
-                    "timestamp": start,
-                    "ticker": market["ticker"],
-                    "target": int(market["result"] == "yes")
-                })
-                break
+                return features
+    return None
 
-        await asyncio.sleep(0.2)
 
+async def build_kalshi_dataset(limit=400):
+    """Download bounded batches, retaining ONLY each contract's first completed minute."""
+    markets = await fetch_kalshi_history(limit)
+    eligible = []
+    for market in markets:
+        window = market_window(market)
+        if window is None or market.get("result") not in ("yes", "no"):
+            continue
+        start, end, _ = window
+        try:
+            settled_at = max(end, datetime.fromisoformat(
+                market["settlement_ts"].replace("Z", "+00:00")).timestamp())
+        except (KeyError, AttributeError, TypeError, ValueError):
+            continue  # cannot establish when the label was available
+        eligible.append((market, start, end, settled_at))
+    eligible.sort(key=lambda row: row[1])
+    records = []
+    async with httpx.AsyncClient(timeout=60) as client:
+        for offset in range(0, len(eligible), 20):
+            group = eligible[offset:offset + 20]
+            response = await client.get(f"{KALSHI_API}/markets/candlesticks", params={
+                "market_tickers": ",".join(row[0]["ticker"] for row in group),
+                "start_ts": min(row[1] for row in group),
+                "end_ts": max(row[1] + 60 for row in group),
+                "period_interval": 1,
+                "include_latest_before_start": "false",
+            })
+            response.raise_for_status()
+            candles_by_ticker = {item["market_ticker"]: item["candlesticks"]
+                                 for item in response.json()["markets"]}
+            for market, start, end, settled_at in group:
+                features = first_minute_features(market, candles_by_ticker.get(market["ticker"], []))
+                if features is not None:
+                    records.append({
+                        **features, "timestamp": start + 60, "close_ts": end,
+                        "settled_at": settled_at, "ticker": market["ticker"],
+                        "target": int(market["result"] == "yes"),
+                    })
+            await asyncio.sleep(1)
     return pd.DataFrame(records)
 
 
-def train_kalshi_model(dataset):
-    if len(dataset) < 100:
+async def fetch_official_result(ticker):
+    """Public market metadata only. Unresolved or non-binary results stay pending."""
+    async with httpx.AsyncClient(timeout=15) as client:
+        response = await client.get(f"{KALSHI_API}/markets/{ticker}")
+        if response.status_code == 404:
+            response = await client.get(f"{KALSHI_API}/historical/markets/{ticker}")
+        response.raise_for_status()
+        market = response.json().get("market", {})
+        if market.get("ticker") != ticker or market.get("status") not in ("settled", "finalized"):
+            return None
+        result = market.get("result")
+        return result if result in ("yes", "no") else None
+
+
+def chronological_partitions(dataset):
+    """Purge labels not officially available at each subsequent split."""
+    if dataset.empty:
         raise ValueError("Insufficient Kalshi data")
+    dataset = dataset.drop_duplicates("ticker").sort_values("timestamp")
+    dataset = dataset.dropna(subset=[*KALSHI_FEATURES, "target", "settled_at", "close_ts"])
+    dataset = dataset[(dataset["settled_at"] >= dataset["close_ts"]) &
+                      (dataset["close_ts"] > dataset["timestamp"])]
+    if len(dataset) < 100:
+        raise ValueError("Insufficient distinct settled Kalshi contracts")
+    a = int(len(dataset) * 0.70)
+    b = int(len(dataset) * 0.85)
+    train = dataset.iloc[:a]
+    validation = dataset.iloc[a:b]
+    test = dataset.iloc[b:]
+    train = train[train["settled_at"] < validation.iloc[0]["timestamp"]]
+    validation = validation[validation["settled_at"] < test.iloc[0]["timestamp"]]
+    if len(train) < 50 or len(validation) < 10 or len(test) < 10 or train["target"].nunique() != 2:
+        raise ValueError("Insufficient chronological train/validation/test data")
+    return train, validation, test
 
-    dataset = dataset.drop_duplicates("ticker")
-    dataset = dataset.sort_values("timestamp")
 
-    X = dataset.drop(columns=[
-        "timestamp", "ticker", "target"
-    ])
-    y = dataset["target"].astype(int)
-
-    a = int(len(X) * 0.70)
-    b = int(len(X) * 0.85)
+def train_kalshi_model(dataset):
+    train, validation, test = chronological_partitions(dataset)
+    X_train, y_train = train[list(KALSHI_FEATURES)], train["target"].astype(int)
+    X_val, y_val = validation[list(KALSHI_FEATURES)], validation["target"].astype(int)
+    X_test, y_test = test[list(KALSHI_FEATURES)], test["target"].astype(int)
 
     models = [
         XGBClassifier(
@@ -318,37 +366,61 @@ def train_kalshi_model(dataset):
     losses = []
 
     for model in models:
-        model.fit(X.iloc[:a], y.iloc[:a])
+        model.fit(X_train, y_train)
 
-        p = model.predict_proba(X.iloc[a:b])
+        p = model.predict_proba(X_val)
 
         losses.append(log_loss(
-            y.iloc[a:b], p, labels=[0, 1]
+            y_val, p, labels=[0, 1]
         ))
 
     weights = 1 / np.maximum(losses, 0.001)
     weights /= weights.sum()
 
-    p = sum(
-        w * m.predict_proba(X.iloc[b:])[:, 1]
-        for w, m in zip(weights, models)
-    )
+    hybrid_val = sum(w * m.predict_proba(X_val)[:, 1] for w, m in zip(weights, models))
+    hybrid_test = sum(w * m.predict_proba(X_test)[:, 1] for w, m in zip(weights, models))
+    market_val = X_val["midpoint"].to_numpy()
+    market_test = X_test["midpoint"].to_numpy()
+    # Choose the source BEFORE examining the held-out test. A quoted market
+    # midpoint is a reference probability, not an independently trained model.
+    validation_hybrid_brier = float(brier_score_loss(y_val, hybrid_val))
+    validation_market_brier = float(brier_score_loss(y_val, market_val))
+    selected_method = "hybrid" if validation_hybrid_brier < validation_market_brier else "market_reference"
+    p = hybrid_test if selected_method == "hybrid" else market_test
+    hybrid_brier = float(brier_score_loss(y_test, hybrid_test))
+    market_brier = float(brier_score_loss(y_test, market_test))
 
     report = {
         "source": "kalshi",
-        "accuracy": float(accuracy_score(
-            y.iloc[b:], p >= 0.5
-        )),
-        "brier_score": float(brier_score_loss(
-            y.iloc[b:], p
-        )),
+        "accuracy": float(accuracy_score(y_test, p >= 0.5)),
+        "brier_score": float(brier_score_loss(y_test, p)),
         "samples": len(p),
+        "train_samples": len(train),
+        "validation_samples": len(validation),
+        "log_loss": float(log_loss(y_test, p, labels=[0, 1])),
+        "selected_method": selected_method,
+        "hybrid_accuracy": float(accuracy_score(y_test, hybrid_test >= 0.5)),
+        "hybrid_brier": hybrid_brier,
+        "market_baseline_accuracy": float(accuracy_score(y_test, market_test >= 0.5)),
+        "market_baseline_brier": market_brier,
+        "validation_hybrid_brier": validation_hybrid_brier,
+        "validation_market_brier": validation_market_brier,
+        "hybrid_beats_market_on_test": hybrid_brier < market_brier,
+        "test_start": int(test.iloc[0]["timestamp"]),
+        "test_end": int(test.iloc[-1]["timestamp"]),
+        "target": "official_kalshi_yes_no",
         "weights": weights.tolist(),
-        "market_baseline_brier": float(
-            brier_score_loss(
-                y.iloc[b:], X.iloc[b:]["midpoint"]
-            )
-        )
     }
 
     return models, weights, report
+
+
+
+def predict_kalshi(models, weights, features):
+    X = pd.DataFrame([features], columns=list(KALSHI_FEATURES))
+    if X.isna().any().any():
+        return None
+    p = float(sum(w * model.predict_proba(X)[0, 1] for w, model in zip(weights, models)))
+    if not np.isfinite(p) or not 0 <= p <= 1:
+        return None
+    return {"up": round(p * 100, 2), "down": round((1 - p) * 100, 2)}
