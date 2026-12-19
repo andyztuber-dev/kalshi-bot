@@ -205,6 +205,93 @@ export function BtcMarketView() {
       <MarketHeader />
       <ExperimentalForecast />
 
+      {(() => {
+        const rows = Array.from(
+          new Map((candles ?? [])
+            .filter(c => Number.isFinite(c.close) && c.close > 0)
+            .map(c => [c.time, c])).values()
+        ).sort((a, b) => a.time - b.time)
+
+        if (rows.length < 50) return null
+
+        const prices = rows.map(c => c.close)
+        const ema = (values: number[], n: number) => {
+          const k = 2 / (n + 1)
+          return values.reduce<number[]>((out, v) => {
+            out.push(out.length
+              ? v * k + out[out.length - 1] * (1 - k)
+              : v)
+            return out
+          }, [])
+        }
+
+        const last = (a: number[]) => a[a.length - 1]
+        const e9 = last(ema(prices, 9))
+        const e21 = last(ema(prices, 21))
+        const e50 = last(ema(prices, 50))
+        const fast = ema(prices, 12)
+        const slow = ema(prices, 26)
+        const macd = fast.map((v, i) => v - slow[i])
+        const signal = last(ema(macd, 9))
+
+        const changes = prices.slice(1)
+          .map((v, i) => v - prices[i])
+
+        let gain = changes.slice(0, 14)
+          .reduce((a, v) => a + Math.max(v, 0), 0) / 14
+        let loss = changes.slice(0, 14)
+          .reduce((a, v) => a + Math.max(-v, 0), 0) / 14
+
+        for (const v of changes.slice(14)) {
+          gain = (gain * 13 + Math.max(v, 0)) / 14
+          loss = (loss * 13 + Math.max(-v, 0)) / 14
+        }
+
+        const rsi = loss === 0
+          ? (gain === 0 ? 50 : 100)
+          : 100 - 100 / (1 + gain / loss)
+
+        const p20 = prices.slice(-20)
+        const mean = p20.reduce((a, b) => a + b, 0) / 20
+        const sd = Math.sqrt(p20.reduce(
+          (a, b) => a + (b - mean) ** 2, 0) / 20)
+
+        const volume = rows[rows.length - 1].volume
+
+        const indicators = [
+          ['RSI 14', rsi.toFixed(2)],
+          ['MACD', last(macd).toFixed(2)],
+          ['MACD Signal', signal.toFixed(2)],
+          ['EMA 9', e9.toFixed(2)],
+          ['EMA 21', e21.toFixed(2)],
+          ['EMA 50', e50.toFixed(2)],
+          ['Bollinger superior', (mean + 2 * sd).toFixed(2)],
+          ['Bollinger inferior', (mean - 2 * sd).toFixed(2)],
+          ['Volumen', volume.toFixed(2)]
+        ]
+
+        return (
+          <div className="shrink-0 bg-black text-white p-3">
+            <div className="text-sm font-bold mb-2">
+              INDICADORES BTC · {interval}
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {indicators.map(([name, value]) => (
+                <div key={name}
+                  className="border border-neutral-700 rounded p-2">
+                  <div className="text-xs text-neutral-400">
+                    {name}
+                  </div>
+                  <div className="text-lg font-bold text-emerald-400">
+                    {value}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )
+      })()}
+
       {/* toolbar: TradingView-style filter row */}
       <div className="shrink-0 border-b border-[#e0e3eb] bg-white px-3 py-1.5 flex items-center gap-4 flex-wrap">
         <div className="flex items-center gap-0.5 border border-[#e0e3eb] rounded p-0.5">
