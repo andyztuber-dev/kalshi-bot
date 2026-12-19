@@ -148,13 +148,15 @@ async def get_hybrid():
         try:
             from backend.btcmarket import hybrid_model
 
-            # Rolling BTC direction, independent of the rotating Kalshi contract.
+            # Fixed UTC quarter-hour BTC direction; never revise a saved forecast.
             now = time.time()
-            reference = int(now // 60) * 60
-            ticker = f"BTCUSD-15M-{reference}"
+            reference = int(now // 900) * 900
+            ticker = f"BTCUSD-FIXED15M-{reference}"
             saved = _saved_hybrid(ticker)
             if saved is not None:
                 return saved
+            if now - reference >= 60:
+                return {"status": "waiting_data"}
 
             if (
                 _hybrid_model is None
@@ -166,7 +168,7 @@ async def get_hybrid():
 
                 closed = [
                     c for c in rows
-                    if c["time"] + 60 <= now
+                    if c["time"] + 60 <= reference
                     and c["volume"] > 0
                 ]
 
@@ -224,7 +226,7 @@ async def get_hybrid():
                 "due": closed[-1]["time"] + 960,
                 "horizon_seconds": 900,
                 "simulation": True,
-                "target": "coinbase_direction"
+                "target": "coinbase_direction_fixed_15m"
             }
 
             try:
