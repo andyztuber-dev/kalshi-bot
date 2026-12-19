@@ -39,6 +39,20 @@ function ToolbarButton({ active, onClick, children }: { active: boolean; onClick
 
 // ── header ────────────────────────────────────────────────────────────────────
 
+function KalshiTargetClock({data,isError}:{data?:LiveFeed;isError:boolean}) {
+  const [now,setNow]=useState(Date.now())
+  useEffect(()=>{const id=window.setInterval(()=>setNow(Date.now()),250);return()=>window.clearInterval(id)},[])
+  const market=data?.market
+  const valid=!!market&&!isError&&!!data?.market_fresh&&now/1000-(data?.market_observed_at??0)<=15&&Date.parse(market.close_time)>now
+  return <section style={{padding:14,borderTop:'1px solid #344359',textAlign:'center',fontVariantNumeric:'tabular-nums'}}>
+    <div style={{fontSize:12,fontWeight:700,color:'#f5b942'}}>PRECIO OBJETIVO KALSHI</div>
+    <div style={{fontSize:'clamp(24px,3vw,42px)',fontWeight:800,color:'#f5b942',lineHeight:1.25}}>{valid&&market?usd(market.floor_strike):'—'}</div>
+    <div style={{fontSize:12,fontWeight:700,marginTop:10}}>TIEMPO PARA EL CIERRE</div>
+    <div style={{fontSize:48,fontWeight:800,lineHeight:1.1,color:valid&&market&&Date.parse(market.close_time)-now<=60000?'#f05263':'#f8fafc'}}>{valid&&market?timeRemaining(market.close_time):'—'}</div>
+    {!valid&&<small>Esperando contrato actualizado</small>}
+  </section>
+}
+
 function MarketHeader({ data, isError, transport }: { data?: LiveFeed; isError: boolean; transport: string }) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => { const id = window.setInterval(() => setNow(Date.now()), 250); return () => window.clearInterval(id) }, [])
@@ -487,7 +501,7 @@ function StreamingLivePanels({children}: {children: React.ReactNode}) {
   const data=connected?stream:fallback.data
   const failed=!connected&&fallback.isError
   return <>
-    <div className="btc-terminal-grid"><main className="btc-terminal-chart">{children}</main><aside className="btc-terminal-side"><section className="btc-spot"><span>BTC / USD · Coinbase</span><strong>{!failed && data?.spot_fresh && Date.now()/1000-(data.spot_trade_at??0)<=12 ? usd(data.spot) : '—'}</strong><small>{connected?'Stream conectado':'REST de respaldo'} · Solo análisis</small></section><CoinbaseHybrid /><MathSignal /></aside></div>
+    <div className="btc-terminal-grid"><main className="btc-terminal-chart">{children}</main><aside className="btc-terminal-side"><section className="btc-spot"><span>BTC / USD · Coinbase</span><strong>{!failed && data?.spot_fresh && Date.now()/1000-(data.spot_trade_at??0)<=12 ? usd(data.spot) : '—'}</strong><small>{connected?'Stream conectado':'REST de respaldo'} · Solo análisis</small></section><KalshiTargetClock data={data} isError={failed}/><CoinbaseHybrid /><MathSignal /></aside></div>
     <details className="btc-terminal-details"><summary>Cotizaciones y cierre Kalshi</summary><MarketHeader data={data} isError={failed} transport={connected?'stream':'REST'}/></details>
     <details style={{margin:12,padding:12,border:"1px solid #344359",borderRadius:10,background:"#101722"}}><summary>Contrato Kalshi y fuentes</summary><LiveForecastPanel data={data} isError={failed}/></details>
   </>
