@@ -1,13 +1,50 @@
+import { useState, useEffect } from 'react'
 import { BtcMarketView } from './components/BtcMarketView'
 
+function GoldView() {
+  const [market,setMarket]=useState<any>(null)
+  const [status,setStatus]=useState('Consultando Kalshi…')
+  const [now,setNow]=useState(Date.now())
+  useEffect(()=>{
+    let active=true
+    const load=async()=>{
+      try {
+        const r=await fetch('https://api.elections.kalshi.com/trade-api/v2/markets?series_ticker=KXGOLD15M&status=open&limit=10')
+        if(!r.ok) throw Error(String(r.status))
+        const d=await r.json()
+        if(active){setMarket(d.markets?.find((m:any)=>Date.parse(m.close_time)>Date.now())??null);setStatus('Sin contrato abierto')}
+      } catch {if(active){setMarket(null);setStatus('Fuente Kalshi no disponible')}}
+    }
+    load()
+    const poll=setInterval(load,10000), clock=setInterval(()=>setNow(Date.now()),1000)
+    return ()=>{active=false;clearInterval(poll);clearInterval(clock)}
+  },[])
+  const seconds=market?Math.max(0,Math.floor((Date.parse(market.close_time)-now)/1000)):0
+  return <main style={{padding:20,overflow:'auto'}}>
+    <h2>ORO / USD · 15M</h2>
+    <div style={{display:'grid',gap:16,gridTemplateColumns:'repeat(auto-fit,minmax(240px,1fr))'}}>
+      <section style={{border:'1px solid #263344',padding:20,borderRadius:8}}>
+        <div>Precio objetivo Kalshi</div><h1>{market&&seconds>0&&market.floor_strike!=null?'$'+market.floor_strike:'—'}</h1>
+        <div>Tiempo restante</div><h1>{market&&seconds>0?Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'):'—'}</h1>
+        <p>{market&&seconds>0?market.ticker:status}</p>
+      </section>
+      <section style={{border:'1px solid #263344',padding:20,borderRadius:8}}>
+        <h3>Motor híbrido</h3><p>Sin predicción: índice histórico de oro no disponible.</p>
+        <h3>Motor matemático</h3><p>Sin predicción: operaciones y profundidad de oro no disponibles.</p>
+        <p>No se utilizan datos de Bitcoin como sustituto.</p>
+      </section>
+    </div>
+  </main>
+}
 function App() {
+  const [asset,setAsset]=useState<'BTC'|'ORO'>('BTC')
   return (
     <div style={{display:'flex',flexDirection:'column',height:'100dvh',minWidth:0,background:'#0b111b',color:'#e7edf6'}}>
       <header style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,padding:'12px 16px',borderBottom:'1px solid #263344',flexShrink:0}}>
-        <strong style={{fontSize:16}}>BTC / USD · 15M</strong>
+        <div style={{display:'flex',gap:8}}>{(['BTC','ORO'] as const).map(a=><button key={a} onClick={()=>setAsset(a)} style={{padding:'8px 14px',background:asset===a?'#29456b':'#131e2e',color:'#e7edf6',border:'1px solid #40536b',borderRadius:6}}>{a} / USD</button>)}</div>
         <span style={{fontSize:12,color:'#a0aec0'}}>Análisis predictivo · Sin órdenes</span>
       </header>
-      <BtcMarketView />
+      {asset==='BTC'?<BtcMarketView />:<GoldView/>}
     </div>
   )
 }
