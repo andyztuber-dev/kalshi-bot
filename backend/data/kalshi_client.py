@@ -42,13 +42,13 @@ class KalshiClient:
         self._private_key = serialization.load_pem_private_key(pem_data, password=None)
         return self._private_key
 
-    def _sign_request(self, method: str, path: str) -> Dict[str, str]:
+    def _sign_request(self, method: str, path: str, *, full_path: Optional[str] = None) -> Dict[str, str]:
         """
         RSA-PSS sign: timestamp_ms + METHOD + /trade-api/v2<path>
         Query params are NOT included in the signed string.
         """
         timestamp_ms = str(int(time.time() * 1000))
-        full_path = f"/trade-api/v2{path}"
+        full_path = full_path or f"/trade-api/v2{path}"
         message = f"{timestamp_ms}{method.upper()}{full_path}"
 
         private_key = self._load_private_key()

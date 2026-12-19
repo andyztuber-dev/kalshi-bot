@@ -213,12 +213,17 @@ async def startup():
 
     from backend.core.scheduler import start_scheduler, log_event
     start_scheduler()
+    if settings.BTC_MARKET_ENABLED:
+        from backend.btcmarket.fast_stream import start
+        start()
     log_event("success", f"Kalshi weather bot started [{mode}]")
 
 
 @app.on_event("shutdown")
 async def shutdown():
     from backend.core.scheduler import stop_scheduler
+    from backend.btcmarket.fast_stream import stop
+    await stop()
     stop_scheduler()
 
 

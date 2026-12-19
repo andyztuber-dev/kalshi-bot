@@ -4,7 +4,7 @@ import math
 import time
 from datetime import datetime, timedelta, timezone
 
-from backend.btcmarket import candles, kalshi_poll
+from backend.btcmarket import candles, kalshi_poll, fast_stream
 from backend.btcmarket.model import gbm_yes_probability, realized_volatility_per_second
 
 MAX_SPOT_AGE = 12
@@ -15,6 +15,8 @@ _ml = None
 _bias = None
 _bias_at = 0
 _ml_next = 0
+_history = []
+_history_at = 0
 
 
 def fresh(timestamp, now, limit):
@@ -29,7 +31,20 @@ def live_inputs(now=None):
     received = tick[0].replace(tzinfo=timezone.utc).timestamp() if tick else None
     spot_ok = bool(tick and fresh(trade_time, now, MAX_SPOT_AGE)
                    and fresh(received, now, MAX_SPOT_AGE))
+    spot_source = "rest"
+    spot_value = tick[1] if spot_ok else None
+    stream_spot = fast_stream.spot
+    if stream_spot and fresh(stream_spot["event_at"], now, MAX_SPOT_AGE) and fresh(stream_spot["received_at"], now, MAX_SPOT_AGE) and (not spot_ok or stream_spot["event_at"] >= trade_time):
+        spot_value, trade_time, received = stream_spot["price"], stream_spot["event_at"], stream_spot["received_at"]
+        spot_ok, spot_source = True, "websocket"
     market_ok = bool(market and fresh(observed, now, MAX_MARKET_AGE))
+    market_source = "rest"
+    quote_event = None
+    q = fast_stream.quote
+    if market and q and q["ticker"] == market["ticker"] and fresh(q["event_at"], now, MAX_MARKET_AGE) and fresh(q["received_at"], now, MAX_MARKET_AGE):
+        market = {**market, **{k:v for k,v in q.items() if k.endswith("_dollars")}}
+        observed, quote_event = q["received_at"], q["event_at"]
+        market_ok, market_source = True, "websocket"
     try:
         close = datetime.fromisoformat(market["close_time"].replace("Z", "+00:00")).timestamp()
         opened = datetime.fromisoformat(market["open_time"].replace("Z", "+00:00")).timestamp()
@@ -37,7 +52,8 @@ def live_inputs(now=None):
     except (TypeError, KeyError, ValueError, AttributeError):
         close = opened = None
         market_ok = False
-    return market, {"spot": tick[1] if spot_ok else None, "spot_trade_at": trade_time,
+    return market, {"spot": spot_value if spot_ok else None, "spot_trade_at": trade_time,
+                    "spot_received_at": received, "spot_source": spot_source, "market_source": market_source, "market_event_at": quote_event,
                     "market_observed_at": observed, "spot_fresh": spot_ok,
                     "market_fresh": market_ok, "close": close, "opened": opened}
 
@@ -68,14 +84,18 @@ def estimate(market, info, history, now):
 
 
 async def refresh_forecast():
-    global _forecast
+    global _forecast, _history, _history_at
     now = time.time()
     market, info = live_inputs(now)
     if not info["market_fresh"] or not info["spot_fresh"]:
         _forecast = None
         return
-    history = candles.get_cached_candles(60, timedelta(minutes=185))
-    _forecast = estimate(market, info, history, now)
+    if not _history or now-_history_at >= 15:
+        _history = await asyncio.to_thread(candles.get_cached_candles, 60, timedelta(minutes=185))
+        _history_at = time.time()
+    now = time.time()
+    market, info = live_inputs(now)
+    _forecast = estimate(market, info, _history, now)
 
 
 async def refresh_learned():

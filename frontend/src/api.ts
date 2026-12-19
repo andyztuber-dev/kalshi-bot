@@ -185,6 +185,10 @@ export type LiveFeed = {
   server_at: number
   spot: number | null
   spot_trade_at: number | null
+  spot_received_at?: number | null
+  spot_source?: "rest" | "websocket"
+  market_source?: "rest" | "websocket"
+  market_event_at?: number | null
   market_observed_at: number | null
   spot_fresh: boolean
   market_fresh: boolean
@@ -197,3 +201,5 @@ export async function fetchLiveFeed(): Promise<LiveFeed> {
   const {data} = await api.get<LiveFeed>('/btc/live-feed')
   return data
 }
+
+export const BTC_STREAM_URL = `${API_BASE}/api/btc/live-stream`

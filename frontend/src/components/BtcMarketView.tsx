@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { fetchBtcCandles, fetchLiveFeed, type LiveFeed, fetchBtcHistory, fetchKalshiCandles, fetchHybridPrediction, fetchPredictionHistory, fetchResearchReport, type HybridPrediction, type BtcInterval, type BtcLookback } from '../api'
+import { fetchBtcCandles, fetchLiveFeed, BTC_STREAM_URL, type LiveFeed, fetchBtcHistory, fetchKalshiCandles, fetchHybridPrediction, fetchPredictionHistory, fetchResearchReport, type HybridPrediction, type BtcInterval, type BtcLookback } from '../api'
 
 import { BtcCandlestickChart } from './BtcCandlestickChart'
 import { BtcProbabilityChart } from './BtcProbabilityChart'
@@ -39,7 +39,7 @@ function ToolbarButton({ active, onClick, children }: { active: boolean; onClick
 
 // ── header ────────────────────────────────────────────────────────────────────
 
-function MarketHeader({ data, isError }: { data?: LiveFeed; isError: boolean }) {
+function MarketHeader({ data, isError, transport }: { data?: LiveFeed; isError: boolean; transport: string }) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => { const id = window.setInterval(() => setNow(Date.now()), 250); return () => window.clearInterval(id) }, [])
   const market = data?.market
@@ -68,8 +68,9 @@ function MarketHeader({ data, isError }: { data?: LiveFeed; isError: boolean }) 
         <div className="rounded-xl border border-green-900 bg-green-950/30 p-3"><div className="text-green-400 font-semibold">YES · Precio de compra</div><div className="text-3xl text-green-400 font-bold tabular-nums">{stale ? '—' : quote(market.yes_ask)}</div><div className="text-xs text-neutral-400">Bid: {stale ? '—' : quote(market.yes_bid)}</div></div>
         <div className="rounded-xl border border-red-900 bg-red-950/30 p-3"><div className="text-red-400 font-semibold">NO · Precio de compra</div><div className="text-3xl text-red-400 font-bold tabular-nums">{stale ? '—' : quote(market.no_ask)}</div><div className="text-xs text-neutral-400">Bid: {stale ? '—' : quote(market.no_bid)}</div></div>
       </div>
-      <div className="flex flex-wrap gap-3 text-xs text-neutral-400"><span className={stale ? 'text-red-400' : 'text-green-400'}>{stale ? 'Datos desactualizados' : 'Cotización recibida'} · {age.toFixed(1)} s</span><span>{market.ticker}</span><span>Cotizaciones de Kalshi · actualización según fuente</span></div>
-      <div className="text-xs text-neutral-500">Simulación · Coinbase es una referencia; Kalshi liquida con BRTI.</div>
+      <div className="flex flex-wrap gap-3 text-xs text-neutral-400"><span className={stale ? 'text-red-400' : 'text-green-400'}>{stale ? 'Datos desactualizados' : 'Cotización recibida'} · {age.toFixed(1)} s</span><span>{market.ticker}</span><span>Kalshi: {data?.market_source==='websocket'?'stream':'REST'} · Coinbase: {data?.spot_source==='websocket'?'stream':'REST'} · Pantalla: {transport}</span></div>
+      <div className="text-xs text-neutral-400">Antigüedad de operación BTC: {spotFresh && priceTime ? Math.max(0,Math.round(now-priceTime*1000))+' ms' : '—'} · Antigüedad de evento Kalshi: {data?.market_event_at && !stale ? Math.max(0,Math.round(now-data.market_event_at*1000))+' ms' : 'no disponible por REST'}</div>
+      <div className="text-xs text-neutral-500">Los milisegundos indican antigüedad de los eventos (sujeta al reloj del dispositivo), no velocidad de cálculo. Simulación · Kalshi liquida con BRTI.</div>
     </section>
   )
 }
@@ -354,7 +355,7 @@ function LiveForecastPanel({data, isError}: {data?: LiveFeed; isError:boolean}) 
   const pct=(n:number)=>(100*n).toFixed(1)+'%'
   return <section className="shrink-0 border-b border-neutral-800 bg-neutral-950 p-4 space-y-3">
     <div className="font-bold text-white">PRONÓSTICO CONTINUO · CIERRE DEL CONTRATO 15M</div>
-    <div className="text-xs text-neutral-400">Actualización objetivo: 5 s (modelo estadístico), 15 s (XGBoost). Estimaciones experimentales, no órdenes.</div>
+    <div className="text-xs text-neutral-400">Actualización objetivo: 1 s (modelo estadístico), 15 s (XGBoost). Estimaciones experimentales, no órdenes.</div>
     {forecast ? <>
       <div className="grid grid-cols-2 gap-3">
         <div className="rounded bg-green-950 p-3 text-green-400"><div>YES · GBM</div><div className="text-3xl font-bold">{pct(forecast.gbm_yes)}</div></div>
@@ -367,6 +368,46 @@ function LiveForecastPanel({data, isError}: {data?: LiveFeed; isError:boolean}) 
     <div className="text-xs text-neutral-400">XGBoost: esperando modelo entrenado e información suficiente.</div>}
     <div className="text-xs text-yellow-400">No se ha demostrado ventaja estable frente al mercado. No garantiza resultados.</div>
   </section>
+}
+
+// Keep rapid updates isolated from the large historical chart component tree.
+function StreamingLivePanels() {
+  const [stream,setStream]=useState<LiveFeed>()
+  const [connected,setConnected]=useState(false)
+  useEffect(()=>{
+    let last=0
+    let source:EventSource|undefined
+    if (typeof EventSource!=='undefined') {
+      source=new EventSource(BTC_STREAM_URL)
+      source.onmessage=(event)=>{
+        try {
+          const payload=JSON.parse(event.data) as LiveFeed
+          if (!Number.isFinite(payload.server_at)) return
+          last=performance.now()
+          setStream(payload)
+          setConnected(true)
+        } catch { /* invalid frame must not refresh freshness */ }
+      }
+      source.onerror=()=>setConnected(false)
+    }
+    const timeout=window.setInterval(()=>{
+      if (performance.now()-last>3000) setConnected(false)
+    },500)
+    return ()=>{source?.close();window.clearInterval(timeout)}
+  },[])
+  const fallback=useQuery({
+    queryKey:['btc-live-fallback'],
+    queryFn:fetchLiveFeed,
+    enabled:!connected,
+    refetchInterval:connected?false:1000,
+    retry:false,
+  })
+  const data=connected?stream:fallback.data
+  const failed=!connected&&fallback.isError
+  return <>
+    <MarketHeader data={data} isError={failed} transport={connected?'stream (hasta 10 Hz)':'REST de respaldo'}/>
+    <LiveForecastPanel data={data} isError={failed}/>
+  </>
 }
 
 export function BtcMarketView() {
@@ -394,10 +435,10 @@ export function BtcMarketView() {
     refetchInterval: POLL_MS,
   })
 
-  const { data: marketData, isError: liveError } = useQuery({
+  const { data: marketData } = useQuery({
     queryKey: ['btc-live-feed'],
     queryFn: fetchLiveFeed,
-    refetchInterval: 1000,
+    refetchInterval: 5000,
     retry: false,
   })
   const { data: hybrid, isError: hybridError } = useQuery({
@@ -410,8 +451,7 @@ export function BtcMarketView() {
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-y-auto bg-neutral-950 text-neutral-100" style={{ fontFamily: "-apple-system, 'Trebuchet MS', Roboto, Ubuntu, sans-serif" }}>
-      <MarketHeader data={marketData} isError={liveError} />
-      <LiveForecastPanel data={marketData} isError={liveError} />
+      <StreamingLivePanels />
       <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 p-4">
         <div className="text-sm font-bold text-white">
           EXPERIMENTO FIJO · PRIMER MINUTO
@@ -562,7 +602,7 @@ export function BtcMarketView() {
         </ToolbarButton>
         <div className="flex-1" />
         <span className="text-[10px] text-[#9598a1]">
-          Precio y cotizaciones: consulta 1 s · Historial: consulta 15 s · {snapshots?.length ?? 0} puntos · {kalshiCandles?.length ?? 0} velas Kalshi
+          Pantalla en vivo por stream · Historial: consulta 15 s · {snapshots?.length ?? 0} puntos · {kalshiCandles?.length ?? 0} velas Kalshi
         </span>
       </div>
 

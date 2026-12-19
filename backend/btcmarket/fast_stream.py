@@ -1,0 +1,145 @@
+"""Market-data-only streaming. Never submits orders or exposes credentials."""
+import asyncio
+import logging
+import math
+import time
+from datetime import datetime
+
+import aiohttp
+
+from backend.btcmarket import kalshi_poll
+from backend.data.kalshi_client import KalshiClient, kalshi_credentials_present
+
+logger = logging.getLogger(__name__)
+COINBASE_WS = "wss://ws-feed.exchange.coinbase.com"
+KALSHI_WS = "wss://external-api-ws.kalshi.com/trade-api/ws/v2"
+spot = None
+quote = None
+_tasks = []
+
+
+def accept_spot(message, now=None):
+    """Only genuine, recent BTC-USD trades; reject invalid/out-of-order messages."""
+    global spot
+    now = time.time() if now is None else now
+    if message.get("type") != "ticker" or message.get("product_id") != "BTC-USD":
+        return False
+    try:
+        price = float(message["price"])
+        stamp = datetime.fromisoformat(message["time"].replace("Z", "+00:00")).timestamp()
+        if not math.isfinite(price) or price <= 0 or not -2 <= now-stamp <= 12:
+            return False
+        if spot and stamp < spot["event_at"]:
+            return False
+        spot = {"price": price, "event_at": stamp, "received_at": now}
+        return True
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def accept_quote(message, ticker, now=None):
+    global quote
+    now = time.time() if now is None else now
+    if message.get("type") != "ticker":
+        return False
+    try:
+        data = message["msg"]
+        if data["market_ticker"] != ticker:
+            return False
+        bid, ask = float(data["yes_bid_dollars"]), float(data["yes_ask_dollars"])
+        stamp = float(data["ts_ms"])/1000
+        if not (math.isfinite(bid) and math.isfinite(ask) and 0 <= bid <= ask <= 1 and -2 <= now-stamp <= 15):
+            return False
+        if quote and quote["ticker"] == ticker and stamp < quote["event_at"]:
+            return False
+        quote = {"ticker": ticker, "event_at": stamp, "received_at": now,
+                 "yes_bid_dollars": bid,"yes_ask_dollars": ask,
+                 "no_bid_dollars": round(1-ask, 4),"no_ask_dollars": round(1-bid, 4)}
+        return True
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+async def coinbase_loop():
+    global spot
+    delay = 1
+    while True:
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=5, sock_connect=5)) as session:
+                async with session.ws_connect(COINBASE_WS, heartbeat=15, receive_timeout=10) as ws:
+                    await ws.send_json({"type":"subscribe","product_ids":["BTC-USD"],"channels":["ticker","heartbeat"]})
+                    async for frame in ws:
+                        if frame.type == aiohttp.WSMsgType.TEXT:
+                            if accept_spot(frame.json()):
+                                delay = 1
+                        elif frame.type == aiohttp.WSMsgType.ERROR:
+                            break
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Coinbase stream disconnected (%s); REST fallback", type(exc).__name__)
+        finally:
+            spot = None
+        await asyncio.sleep(delay)
+        delay = min(delay*2,30)
+
+
+def active_ticker():
+    market, _ = kalshi_poll.cached_market()
+    return market.get("ticker") if market else None
+
+
+async def kalshi_loop():
+    global quote
+    client = KalshiClient()
+    delay = 1
+    while True:
+        ticker = active_ticker()
+        if not kalshi_credentials_present() or not ticker:
+            await asyncio.sleep(2)
+            continue
+        try:
+            headers = client._sign_request("GET", "", full_path="/trade-api/ws/v2")
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=5, sock_connect=5)) as session:
+                async with session.ws_connect(KALSHI_WS, headers=headers, heartbeat=15) as ws:
+                    await ws.send_json({"id":1,"cmd":"subscribe","params":{"channels":["ticker"],"market_tickers":[ticker]}})
+                    last_message = time.monotonic()
+                    while active_ticker() == ticker:
+                        try:
+                            frame = await ws.receive(timeout=1)
+                        except asyncio.TimeoutError:
+                            if time.monotonic()-last_message>25:
+                                break
+                            continue
+                        if frame.type != aiohttp.WSMsgType.TEXT:
+                            if frame.type in (aiohttp.WSMsgType.CLOSE,aiohttp.WSMsgType.CLOSED,aiohttp.WSMsgType.ERROR):
+                                break
+                            continue
+                        last_message = time.monotonic()
+                        message = frame.json()
+                        if message.get("type") == "error":
+                            break
+                        if accept_quote(message,ticker):
+                            delay = 1
+                    if active_ticker() != ticker:
+                        delay = 0
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Kalshi ticker stream disconnected (%s); REST fallback", type(exc).__name__)
+        finally:
+            quote = None
+        await asyncio.sleep(delay)
+        delay = min(max(delay*2,1),30)
+
+
+def start():
+    if not _tasks:
+        _tasks.extend([asyncio.create_task(coinbase_loop()), asyncio.create_task(kalshi_loop())])
+
+
+async def stop():
+    for task in _tasks:
+        task.cancel()
+    await asyncio.gather(*_tasks, return_exceptions=True)
+    _tasks.clear()

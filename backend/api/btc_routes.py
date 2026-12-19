@@ -481,3 +481,26 @@ async def live_feed():
                           **{k: float(market.get(k+"_dollars",0) or 0) for k in ("yes_bid","yes_ask","no_bid","no_ask")},
                           "volume": float(market.get("volume_fp",0) or 0)}
     return data
+
+
+@router.get("/live-stream")
+async def live_stream():
+    """Persistent one-way stream; bounded rate and no DB or external I/O per frame."""
+    import json
+    import asyncio
+    from fastapi.responses import StreamingResponse
+
+    async def generate():
+        previous = None
+        last_sent = 0
+        while True:
+            data = await live_feed()
+            signature = json.dumps({k:v for k,v in data.items() if k != "server_at"}, separators=(",",":"))
+            now = time.monotonic()
+            if signature != previous or now-last_sent >= 1:
+                yield "data: " + json.dumps(data,separators=(",",":")) + "\n\n"
+                previous, last_sent = signature, now
+            await asyncio.sleep(.1)
+
+    return StreamingResponse(generate(), media_type="text/event-stream",
+        headers={"Cache-Control":"no-cache, no-transform","X-Accel-Buffering":"no"})

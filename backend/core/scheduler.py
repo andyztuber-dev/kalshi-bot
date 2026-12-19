@@ -874,7 +874,7 @@ def start_scheduler():
 
     if settings.BTC_MARKET_ENABLED:
         for job, seconds, job_id in (
-            (btc_live_forecast_job, 5, "btc_live_forecast"),
+            (btc_live_forecast_job, 1, "btc_live_forecast"),
             (btc_live_learned_job, 15, "btc_live_learned"),
             (btc_first_minute_job, 10, "btc_first_minute"),
         ):
