@@ -5,22 +5,22 @@
 @tailwind utilities;
 
 :root {
-  --background: #000000;
-  --foreground: #e5e5e5;
-  --card: #0a0a0a;
+  --background: #0b111b;
+  --foreground: #e7edf6;
+  --card: #101722;
   --card-hover: #111111;
-  --border: #1a1a1a;
-  --border-light: #262626;
+  --border: #263344;
+  --border-light: #344359;
   --accent: #ffffff;
   --danger: #dc2626;
   --warning: #d97706;
   --success: #16a34a;
-  --muted: #525252;
+  --muted: #8292a8;
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #262626 #0a0a0a;
+  scrollbar-color: #344359 #101722;
 }
 
 *::-webkit-scrollbar {
@@ -29,11 +29,11 @@
 }
 
 *::-webkit-scrollbar-track {
-  background: #0a0a0a;
+  background: #101722;
 }
 
 *::-webkit-scrollbar-thumb {
-  background: #262626;
+  background: #344359;
   border-radius: 3px;
 }
 
@@ -71,8 +71,8 @@ body {
 
 /* Animated card border */
 .card-glow {
-  background: #0a0a0a;
-  border: 1px solid #1a1a1a;
+  background: #101722;
+  border: 1px solid #263344;
   position: relative;
 }
 
@@ -169,18 +169,18 @@ th {
 
 .btn-primary {
   background: #171717;
-  border-color: #262626;
+  border-color: #344359;
 }
 
 .btn-primary:hover {
-  background: #262626;
+  background: #344359;
   border-color: #333333;
 }
 
 /* Terminal/Log styles */
 .terminal {
-  background: #0a0a0a;
-  border: 1px solid #1a1a1a;
+  background: #101722;
+  border: 1px solid #263344;
   font-family: 'JetBrains Mono', 'SF Mono', 'Fira Code', 'Consolas', monospace;
   font-size: 0.7rem;
   line-height: 1.5;
@@ -192,11 +192,11 @@ th {
 
 .terminal-line::before {
   content: '>';
-  color: #525252;
+  color: #8292a8;
   margin-right: 0.5rem;
 }
 
-.terminal-timestamp { color: #525252; }
+.terminal-timestamp { color: #8292a8; }
 .terminal-success { color: #22c55e; }
 .terminal-error { color: #dc2626; }
 .terminal-warning { color: #d97706; }
@@ -209,7 +209,7 @@ th {
 }
 
 .gauge-bg {
-  stroke: #1a1a1a;
+  stroke: #263344;
 }
 
 .gauge-meter {
@@ -219,7 +219,7 @@ th {
 /* Horizontal meter bar */
 .meter-bar {
   height: 4px;
-  background: #1a1a1a;
+  background: #263344;
   border-radius: 2px;
   overflow: hidden;
   position: relative;
@@ -234,7 +234,7 @@ th {
 /* Edge strength bar */
 .edge-bar {
   height: 3px;
-  background: #1a1a1a;
+  background: #263344;
   border-radius: 1.5px;
   overflow: hidden;
   min-width: 40px;
@@ -262,7 +262,7 @@ th {
 
 /* Globe container */
 .globe-container {
-  background: #000000;
+  background: #0b111b;
   position: relative;
   overflow: hidden;
 }
@@ -274,7 +274,7 @@ th {
 /* Progress bar */
 .progress-bar {
   height: 2px;
-  background: #1a1a1a;
+  background: #263344;
   overflow: hidden;
 }
 
@@ -289,19 +289,19 @@ input:focus, button:focus {
 }
 
 input {
-  background: #0a0a0a;
-  border: 1px solid #1a1a1a;
-  color: #e5e5e5;
+  background: #101722;
+  border: 1px solid #263344;
+  color: #e7edf6;
   padding: 0.5rem 0.75rem;
   font-size: 0.8125rem;
 }
 
 input::placeholder {
-  color: #525252;
+  color: #8292a8;
 }
 
 input:focus {
-  border-color: #262626;
+  border-color: #344359;
 }
 
 /* Animations */
@@ -412,14 +412,14 @@ select {
 }
 
 select option {
-  background: #0a0a0a;
-  color: #e5e5e5;
+  background: #101722;
+  color: #e7edf6;
 }
 
 /* Refresh countdown bar */
 .refresh-bar {
   height: 2px;
-  background: #0a0a0a;
+  background: #101722;
   overflow: hidden;
 }
 
@@ -428,3 +428,10 @@ select option {
   background: #22c55e;
   transition: width 1s linear;
 }
+
+/* Financial dashboard polish */
+.card, .card-glow { border-radius: 12px; }
+.btn, input, select { border-radius: 7px; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #6599ff; outline-offset: 2px; }
+.stat-value { font-size: clamp(1.25rem, 4vw, 1.85rem); }
+@media (prefers-reduced-motion: reduce) { .live-dot, .scan-line::after, .marker-dot, .cursor-blink::after { animation: none; } }
