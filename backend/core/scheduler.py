@@ -542,6 +542,11 @@ async def btc_hybrid_training_job():
     from backend.api.btc_routes import prepare_hybrid
     await prepare_hybrid()
 
+async def btc_math_history_job():
+    from backend.api.btc_routes import math_history
+    await math_history()
+
+
 async def btc_math_signal_job():
     from backend.api.btc_routes import math_signal
     await math_signal()
@@ -921,6 +926,7 @@ def start_scheduler():
             (btc_first_minute_job, 10, "btc_first_minute"),
             (btc_rolling_direction_job, 15, "btc_rolling_direction"),
             (btc_math_signal_job, 15, "btc_math_signal"),
+            (btc_math_history_job, 60, "btc_math_history"),
             (btc_hybrid_training_job, 60, "btc_hybrid_training"),
             (btc_rolling_direction_settle_job, 60, "btc_rolling_direction_settle"),
             (btc_direction_backfill_job, 60, "btc_direction_backfill"),
