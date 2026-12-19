@@ -69,19 +69,21 @@ def train_model(candles):
     features, target = build_features(candles)
 
     dataset = features.assign(target=target).dropna()
+    # Candle timestamps denote opens; predictions use the preceding closed candle.
+    dataset = dataset[(dataset.index + 60) % 900 == 0]
 
     X = dataset.drop(columns="target")
     y = dataset["target"].astype(int)
 
-    if len(X) < 1000:
+    if len(X) < 400:
         raise ValueError("Insufficient historical data")
 
     n = len(X)
     a = int(n * 0.70)
     b = int(n * 0.85)
 
-    X_train, y_train = X.iloc[:a-15], y.iloc[:a-15]
-    X_val, y_val = X.iloc[a:b-15], y.iloc[a:b-15]
+    X_train, y_train = X.iloc[:a-1], y.iloc[:a-1]
+    X_val, y_val = X.iloc[a:b-1], y.iloc[a:b-1]
     X_test, y_test = X.iloc[b:], y.iloc[b:]
 
     models = [
