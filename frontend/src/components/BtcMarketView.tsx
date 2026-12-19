@@ -302,12 +302,14 @@ function ValidationMetrics({model}: {model: HybridPrediction}) {
 }
 
 function ResearchComparison() {
-  const {data,isError}=useQuery({queryKey:['btc-research-report'],queryFn:fetchResearchReport,refetchInterval:300000,retry:false})
+  const [reportVersion,setReportVersion]=useState('latest')
+  const {data,isError}=useQuery({queryKey:['btc-research-report',reportVersion],queryFn:()=>fetchResearchReport(reportVersion),refetchInterval:300000,retry:false})
   const [minute,setMinute]=useState('1')
   const [variant,setVariant]=useState('kalshi_candles')
   const result=data?.variants?.[variant]?.[minute]
   return <section className="mt-4 border-t border-neutral-800 pt-3 space-y-2">
     <div className="font-bold text-sm">Comparación de modelos · investigación offline</div>
+    <label className="text-xs">Informe: <select className="bg-neutral-900 border border-neutral-700 p-1 rounded" value={reportVersion} onChange={e=>{setReportVersion(e.target.value);setVariant('kalshi_candles')}}><option value="latest">Más reciente</option><option value="2">1.393 contratos · Kalman y contexto</option><option value="1">600 contratos · estudio inicial</option></select></label>
     {isError || data?.status!=='research_only' ? <div className="text-xs text-neutral-400">Informe {isError?'no disponible':'pendiente de evaluación'}.</div>:<>
       <div className="text-xs text-neutral-400">{data.observed_contracts} contratos de {data.requested_contracts} solicitados {data.collection_status==='partial'?'(recopilación parcial)':''} · {data.generated_at ? new Date(data.generated_at).toLocaleString() : ''}</div>
       <div className="text-xs text-neutral-400">Profundidad histórica: {data.depth_available?'disponible':'no disponible en esta evaluación'} · Coinbase: {data.coinbase_context_available?'disponible':'no disponible en esta evaluación'}</div>

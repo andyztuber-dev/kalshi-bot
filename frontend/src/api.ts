@@ -177,8 +177,8 @@ export type ResearchReport = {
   coinbase_context_available?: boolean
   variants?: Record<string, Record<string, ResearchMinute>>
 }
-export async function fetchResearchReport(): Promise<ResearchReport> {
-  const {data} = await api.get<ResearchReport>('/btc/research-report')
+export async function fetchResearchReport(version="latest"): Promise<ResearchReport> {
+  const {data} = await api.get<ResearchReport>('/btc/research-report',{params:{version}})
   return data
 }
 

@@ -455,14 +455,15 @@ async def _compute_kalshi_prediction():
 
 
 @router.get("/research-report")
-async def research_report():
+async def research_report(version: str = "latest"):
     """Read an offline benchmark artifact only; never train or submit orders on request."""
     import json
     from pathlib import Path
     root = Path(__file__).resolve().parents[1] / "btcmarket/artifacts"
-    path = root / "research_report_v2.json"
-    if not path.exists():
-        path = root / "research_report_v1.json"
+    if version in ("1","2","3"):
+        path = root / f"research_report_v{version}.json"
+    else:
+        path = next((root / f"research_report_v{v}.json" for v in (3,2,1) if (root / f"research_report_v{v}.json").exists()),root / "research_report_v1.json")
     if not path.exists():
         return {"status": "pending", "simulation": True}
     try:
