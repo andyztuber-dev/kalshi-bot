@@ -369,22 +369,15 @@ function CoinbaseHybrid() {
   const {data,isError}=useQuery({queryKey:['coinbase-hybrid'],queryFn:()=>fetchHybridPrediction('coinbase'),refetchInterval:5000,retry:false})
   const [now,setNow]=useState(Date.now()/1000)
   useEffect(()=>{const id=window.setInterval(()=>setNow(Date.now()/1000),1000);return()=>window.clearInterval(id)},[])
-  const current=!isError&&data?.status==='ok'&&data.prediction&&data.reference_time===Math.floor(now/60)*60&&(data.due??0)>now
-  const up=data?.prediction?.up??50
-  return <section className="border-b border-neutral-800 bg-neutral-950 p-4 space-y-2">
-    <div className="font-bold text-white">BTC · DIRECCIÓN EN LOS PRÓXIMOS 15 MINUTOS</div>
-    {current&&data?.prediction ? <>
-      <div className="grid grid-cols-2 gap-3">
-        <div className="rounded bg-green-950 p-3 text-green-400"><div>SUBE</div><div className="text-3xl font-bold">{data.prediction.up}%</div></div>
-        <div className="rounded bg-red-950 p-3 text-red-400"><div>BAJA O IGUAL</div><div className="text-3xl font-bold">{data.prediction.down}%</div></div>
-      </div>
-      <div className="text-sm font-semibold">{Math.abs(up-50)<5?'Dirección poco definida':up>50?'Estimación: tendencia alcista':'Estimación: tendencia bajista'}</div>
-      <div className="text-xs text-neutral-300">Referencia {usd(data.reference_price)} · {new Date(data.reference_time!*1000).toLocaleTimeString()} → {new Date(data.due!*1000).toLocaleTimeString()}</div>
-      <div className="text-xs text-neutral-400">Nuevo cálculo por minuto cerrado (no reutiliza pronósticos del contrato anterior). Probabilidades experimentales.</div>
-    </>:<div className="text-yellow-400">Esperando pronóstico actualizado del último minuto cerrado.</div>}
-    {data?.validation&&<ValidationMetrics model={data}/>}
-    <div className="text-xs text-neutral-400">Predice dirección de BTC-USD, no la liquidación del contrato Kalshi. No es una orden ni una garantía de acierto.</div>
-    <details className="btc-terminal-details"><summary>Precisión y evidencia histórica</summary><DirectionEvidence /></details>
+  const start=Math.floor(now/900)*900
+  const current=!isError&&data?.status==='ok'&&data.prediction&&data.reference_time===start&&data.due===start+900
+  const up=(data?.prediction?.up??0)>=50
+  return <section className="p-4 space-y-3">
+    <div className="font-bold text-white">BTC · PREDICCIÓN FIJA 15M</div>
+    <div className="text-sm">{new Date(start*1000).toLocaleTimeString()} — {new Date((start+900)*1000).toLocaleTimeString()}</div>
+    {current ? <div style={{fontSize:42,fontWeight:800,textAlign:'center',padding:20,color:up?'#26d6a0':'#f05263'}}>{up?'↑ SUBE':'↓ BAJA'}</div> : <div className="text-yellow-400">Sin predicción válida para este período</div>}
+    <div className="text-xs text-neutral-400">Resultado fijo hasta el cierre. BTC/USD Coinbase; igualdad cuenta como baja. Solo análisis.</div>
+    <details><summary>Validación histórica</summary>{data?.validation&&<ValidationMetrics model={data}/>}<DirectionEvidence /></details>
   </section>
 }
 
