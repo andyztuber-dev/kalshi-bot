@@ -505,6 +505,16 @@ async def btc_history_refresh_job():
         logger.exception("Full traceback for BTC history refresh error")
 
 
+async def btc_audit_capture_job():
+    from backend.btcmarket.forecast_audit import capture
+    await capture()
+
+
+async def btc_audit_settle_job():
+    from backend.btcmarket.forecast_audit import settle
+    await settle()
+
+
 async def btc_live_forecast_job():
     from backend.btcmarket.live_forecast import refresh_forecast
     await refresh_forecast()
@@ -875,6 +885,8 @@ def start_scheduler():
     if settings.BTC_MARKET_ENABLED:
         for job, seconds, job_id in (
             (btc_live_forecast_job, 1, "btc_live_forecast"),
+            (btc_audit_capture_job, 5, "btc_audit_capture"),
+            (btc_audit_settle_job, 60, "btc_audit_settle"),
             (btc_live_learned_job, 15, "btc_live_learned"),
             (btc_first_minute_job, 10, "btc_first_minute"),
         ):

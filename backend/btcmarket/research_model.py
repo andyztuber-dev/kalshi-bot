@@ -15,7 +15,7 @@ from xgboost import XGBClassifier
 from lightgbm import LGBMClassifier
 from catboost import CatBoostClassifier
 
-from backend.btcmarket.research_dataset import collect, collect_coinbase, read_recorded_depth, attach_point_in_time, FEATURES, BTC_FEATURES, DEPTH_FEATURES, MINUTES
+from backend.btcmarket.research_dataset import collect, collect_coinbase, read_recorded_depth, attach_point_in_time, FEATURES, BTC_FEATURES, DEPTH_FEATURES, ADAPTIVE_FEATURES, MINUTES
 from backend.btcmarket.fees import trade_fee
 
 REPORT_PATH = Path(__file__).parent / "artifacts/research_report_v1.json"
@@ -112,6 +112,8 @@ def evaluate(data, requested):
         variants["observed_depth"] = FEATURES+DEPTH_FEATURES
     if all(x in data for x in BTC_FEATURES):
         variants["coinbase_context"] = FEATURES+BTC_FEATURES
+    if all(x in data for x in (*BTC_FEATURES,*ADAPTIVE_FEATURES)):
+        variants["adaptive_context"] = FEATURES+BTC_FEATURES+ADAPTIVE_FEATURES
     if all(x in data for x in (*DEPTH_FEATURES,*BTC_FEATURES)):
         variants["combined_context"] = FEATURES+DEPTH_FEATURES+BTC_FEATURES
     return {"status":"research_only","generated_at":datetime.now(timezone.utc).isoformat(),

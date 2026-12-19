@@ -37,3 +37,28 @@ It does not model fill availability, execution latency or actual account returns
 The generated artifact is `backend/btcmarket/artifacts/research_report_v1.json`;
 `/api/btc/research-report` only serves this report. The production model remains
 unchanged until a separate, independently validated promotion.
+
+## Prospective audit and advanced market context
+
+The live dashboard receives authenticated BRTI values (1 Hz and, where available, 5 Hz),
+Kalshi orderbook deltas, and public Kraken quotes. Missing authenticated streams are
+shown unavailable. Coinbase remains an independently labelled approximation. The
+BRTI mean model is experimental and uses Coinbase volatility; it is not a calibrated
+model and requires a fresh official partial mean in the final minute. The persistent
+`btc_forward_audit_v1` table records at most one snapshot per contract minute before
+the outcome, and resolves only using official binary results. No automated orders.
+
+Advanced offline evaluation includes a causal Kalman filter and volatility-regime
+features. For depth sequences, run separately with real historical depth in a
+database you can read:
+
+```sh
+python -m pip install -r requirements-neural-research.txt
+python -m backend.btcmarket.neural_research --cache .research-cache/kalshi_v1.jsonl --report neural-report.json
+```
+
+The neural study compares LSTM, Transformer, and a DeepLOB-inspired model adapted to
+binary depth; it requires real complete depth sequences (no fabricated or future
+levels), at least 300 contracts, and a chronological held-out evaluation. No model
+is promoted to production. The 10,000-contract collection may require multiple
+resumable runs and is not performed on the live trading server.

@@ -4,7 +4,7 @@ import math
 import time
 from datetime import datetime, timedelta, timezone
 
-from backend.btcmarket import candles, kalshi_poll, fast_stream
+from backend.btcmarket import candles, kalshi_poll, fast_stream, market_context
 from backend.btcmarket.model import gbm_yes_probability, realized_volatility_per_second
 
 MAX_SPOT_AGE = 12
@@ -58,6 +58,44 @@ def live_inputs(now=None):
                     "market_fresh": market_ok, "close": close, "opened": opened}
 
 
+def reference_average_probability(ctx, strike, close, now, sigma):
+    """Experimental arithmetic-Brownian approximation of the official 60s mean.
+    No estimate in the final minute unless the official partial accumulator is fresh.
+    Volatility is still estimated from Coinbase; not a calibrated BRTI model.
+    """
+    brti=ctx.get("brti")
+    if not brti or not 0<strike or close<=now or not sigma>0:
+        return None
+    price=brti["price"]
+    remaining=close-now
+    if remaining>60:
+        mean=price
+        std=price*sigma*math.sqrt(remaining-60+60/3)
+    else:
+        one=ctx.get("brti_1hz")
+        partial=one.get("final_minute") if one else None
+        if not partial or abs(partial["window_start"]-(close-60))>2:
+            return None
+        n=partial["count"]
+        if not 0<n<60 or abs(n-(60-remaining))>3:
+            return None
+        r=60-n
+        mean=(partial["average"]*n+price*r)/60
+        std=price*sigma*math.sqrt(r*(r+1)*(2*r+1)/6)/60
+    if not math.isfinite(std) or std<=0:
+        return None
+    return min(.99,max(.01,.5*(1+math.erf((mean-strike)/(std*math.sqrt(2))))))
+
+
+def volatility_regime(history):
+    short=realized_volatility_per_second(history,lookback_minutes=30)
+    long=realized_volatility_per_second(history,lookback_minutes=180)
+    if not short or not long:
+        return None
+    ratio=short/long
+    return {"ratio":ratio,"label":"high" if ratio>1.5 else "low" if ratio<.67 else "normal"}
+
+
 def estimate(market, info, history, now):
     if not info["spot_fresh"] or not info["market_fresh"]:
         return None
@@ -77,7 +115,10 @@ def estimate(market, info, history, now):
     if not sigma or not math.isfinite(sigma) or strike <= 0 or not 0 <= bid <= ask <= 1 or ask <= 0:
         return None
     p = gbm_yes_probability(info["spot"], strike, info["close"]-now, sigma)
+    context=market_context.context(market["ticker"],now,info["spot"])
+    brti_prob=reference_average_probability(context,strike,info["close"],now,sigma)
     return {"ticker": market["ticker"], "generated_at": now, "close": info["close"],
+            "brti_yes":brti_prob,"regime":volatility_regime(contiguous),
             "gbm_yes": p, "market_yes": (bid+ask)/2, "spot": info["spot"],
             "strike": strike, "seconds_remaining": info["close"]-now,
             "simulation": True, "experimental": True}
@@ -149,5 +190,6 @@ def snapshot():
     valid = info["market_fresh"] and info["spot_fresh"]
     forecast = _forecast if valid and _forecast and _forecast["ticker"] == market["ticker"] and fresh(_forecast["generated_at"], now, MAX_FORECAST_AGE) else None
     learned = _ml if valid and _ml and _ml["ticker"] == market["ticker"] and fresh(_ml["generated_at"], now, 25) else None
-    return {"server_at": now, **info, "market": market if info["market_fresh"] else None,
+    context=market_context.context(market.get("ticker") if market else None,now,info["spot"])
+    return {"server_at": now, **info, "context":context, "market": market if info["market_fresh"] else None,
             "forecast": forecast, "learned": learned, "simulation": True}

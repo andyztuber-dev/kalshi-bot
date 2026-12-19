@@ -136,9 +136,13 @@ async def kalshi_loop():
 def start():
     if not _tasks:
         _tasks.extend([asyncio.create_task(coinbase_loop()), asyncio.create_task(kalshi_loop())])
+        from backend.btcmarket.market_context import start as start_context
+        start_context()
 
 
 async def stop():
+    from backend.btcmarket.market_context import stop as stop_context
+    await stop_context()
     for task in _tasks:
         task.cancel()
     await asyncio.gather(*_tasks, return_exceptions=True)

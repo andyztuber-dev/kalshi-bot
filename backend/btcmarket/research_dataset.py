@@ -18,6 +18,7 @@ FEATURES = (
 )
 DEPTH_FEATURES = ("book_imbalance", "yes_bid_depth_log", "no_bid_depth_log")
 BTC_FEATURES = ("btc_distance", "btc_volatility", "btc_momentum")
+ADAPTIVE_FEATURES = ("btc_kalman_distance","btc_volatility_regime")
 
 
 def research_rows(market, candles):
@@ -163,6 +164,24 @@ async def collect(limit, cache_path):
     return pd.DataFrame([r for t in complete for r in cached.get(t, [])])
 
 
+def causal_kalman(prices, timestamps):
+    """Fixed scalar random-walk filter, reset at missing intervals; no future observations."""
+    values=[]
+    state=None; variance=1e-6; last=None
+    for price,ts in zip(prices,timestamps):
+        if not np.isfinite(price) or price<=0:
+            state=None;values.append(np.nan);last=ts;continue
+        x=np.log(price)
+        if state is None or last is None or ts-last!=60:
+            state=x;variance=1e-6
+        else:
+            variance+=1e-7
+            gain=variance/(variance+1e-6)
+            state+=gain*(x-state);variance*=1-gain
+        values.append(np.exp(state));last=ts
+    return values
+
+
 def attach_point_in_time(rows, depth=None, btc=None):
     """Optional observed depth and closed Coinbase candles; never invent historical depth."""
     out = rows.copy()
@@ -179,10 +198,14 @@ def attach_point_in_time(rows, depth=None, btc=None):
         valid = btc["closed_at"].diff().eq(60).rolling(15).sum().eq(15)
         btc["btc_volatility"] = returns.rolling(15).std().where(valid)
         btc["btc_momentum"] = btc["close"].pct_change(5, fill_method=None).where(valid)
-        out = pd.merge_asof(out.sort_values("timestamp"), btc[["closed_at", "close", "btc_volatility", "btc_momentum"]].sort_values("closed_at"),
+        btc["filtered_close"]=causal_kalman(btc["close"],btc["closed_at"])
+        long=returns.rolling(60).std().where(btc["closed_at"].diff().eq(60).rolling(60).sum().eq(60))
+        btc["btc_volatility_regime"]=btc["btc_volatility"]/long.where(long>0)
+        out = pd.merge_asof(out.sort_values("timestamp"), btc[["closed_at", "close", "btc_volatility", "btc_momentum","filtered_close","btc_volatility_regime"]].sort_values("closed_at"),
                             left_on="timestamp", right_on="closed_at", direction="backward", tolerance=60)
         out["btc_distance"] = out["close"]/out["strike"]-1
-        out = out.drop(columns=["close"])
+        out["btc_kalman_distance"]=out["filtered_close"]/out["strike"]-1
+        out = out.drop(columns=["close","filtered_close"])
     return out
 
 

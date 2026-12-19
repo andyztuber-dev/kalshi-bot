@@ -172,6 +172,7 @@ export type ResearchReport = {
   generated_at?: string
   requested_contracts?: number
   observed_contracts?: number
+  collection_status?: string
   depth_available?: boolean
   coinbase_context_available?: boolean
   variants?: Record<string, Record<string, ResearchMinute>>
@@ -194,7 +195,8 @@ export type LiveFeed = {
   market_fresh: boolean
   close: number | null
   market: KxBtcMarket | null
-  forecast: {ticker:string; generated_at:number; close:number; gbm_yes:number; market_yes:number; spot:number; strike:number; seconds_remaining:number} | null
+  forecast: {ticker:string; generated_at:number; close:number; gbm_yes:number; brti_yes?:number|null; regime?:{ratio:number;label:string}|null; market_yes:number; spot:number; strike:number; seconds_remaining:number} | null
+  context?: {brti:{price:number;event_at:number}|null; brti_1hz:{price:number;event_at:number;trailing?:{average:number;count:number};final_minute?:{average:number;count:number}}|null; kraken:{mid:number;event_at:number}|null; book:{imbalance:number;yes_bid_depth:number;no_bid_depth:number;received_at:number}|null;cross_exchange_spread:number|null}
   learned: {ticker:string; yes:number; generated_at:number} | null
 }
 export async function fetchLiveFeed(): Promise<LiveFeed> {
@@ -203,3 +205,10 @@ export async function fetchLiveFeed(): Promise<LiveFeed> {
 }
 
 export const BTC_STREAM_URL = `${API_BASE}/api/btc/live-stream`
+
+
+export type ForwardAudit = {status:string;days:number;contracts:number;snapshots:number;settled:number;metrics:{model:string;minute:number;samples:number;accuracy:number;brier:number}[];simulation:boolean}
+export async function fetchForwardAudit():Promise<ForwardAudit>{
+  const {data}=await api.get<ForwardAudit>('/btc/forward-audit')
+  return data
+}

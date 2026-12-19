@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { fetchBtcCandles, fetchLiveFeed, BTC_STREAM_URL, type LiveFeed, fetchBtcHistory, fetchKalshiCandles, fetchHybridPrediction, fetchPredictionHistory, fetchResearchReport, type HybridPrediction, type BtcInterval, type BtcLookback } from '../api'
+import { fetchBtcCandles, fetchLiveFeed, fetchForwardAudit, BTC_STREAM_URL, type LiveFeed, fetchBtcHistory, fetchKalshiCandles, fetchHybridPrediction, fetchPredictionHistory, fetchResearchReport, type HybridPrediction, type BtcInterval, type BtcLookback } from '../api'
 
 import { BtcCandlestickChart } from './BtcCandlestickChart'
 import { BtcProbabilityChart } from './BtcProbabilityChart'
@@ -309,10 +309,10 @@ function ResearchComparison() {
   return <section className="mt-4 border-t border-neutral-800 pt-3 space-y-2">
     <div className="font-bold text-sm">Comparación de modelos · investigación offline</div>
     {isError || data?.status!=='research_only' ? <div className="text-xs text-neutral-400">Informe {isError?'no disponible':'pendiente de evaluación'}.</div>:<>
-      <div className="text-xs text-neutral-400">{data.observed_contracts} contratos de {data.requested_contracts} solicitados · {data.generated_at ? new Date(data.generated_at).toLocaleString() : ''}</div>
+      <div className="text-xs text-neutral-400">{data.observed_contracts} contratos de {data.requested_contracts} solicitados {data.collection_status==='partial'?'(recopilación parcial)':''} · {data.generated_at ? new Date(data.generated_at).toLocaleString() : ''}</div>
       <div className="text-xs text-neutral-400">Profundidad histórica: {data.depth_available?'disponible':'no disponible en esta evaluación'} · Coinbase: {data.coinbase_context_available?'disponible':'no disponible en esta evaluación'}</div>
       <div className="flex flex-wrap gap-2 items-center text-xs">
-        <label>Datos: <select className="bg-neutral-900 border border-neutral-700 p-1 rounded" value={variant} onChange={e=>setVariant(e.target.value)}>{Object.keys(data.variants??{}).map(k=><option key={k} value={k}>{({kalshi_candles:'Velas Kalshi',observed_depth:'Profundidad observada',coinbase_context:'Contexto Coinbase',combined_context:'Profundidad + Coinbase'} as Record<string,string>)[k]??k}</option>)}</select></label>
+        <label>Datos: <select className="bg-neutral-900 border border-neutral-700 p-1 rounded" value={variant} onChange={e=>setVariant(e.target.value)}>{Object.keys(data.variants??{}).map(k=><option key={k} value={k}>{({kalshi_candles:'Velas Kalshi',observed_depth:'Profundidad observada',coinbase_context:'Contexto Coinbase',combined_context:'Profundidad + Coinbase',adaptive_context:'Kalman + régimen de volatilidad'} as Record<string,string>)[k]??k}</option>)}</select></label>
         {['1','5','10'].map(m=><button key={m} className={'px-2 py-1 border rounded '+(minute===m?'border-green-400':'border-neutral-700')} onClick={()=>setMinute(m)}>Minuto {m}</button>)}
       </div>
       {result?.status==='evaluated' && result.test_metrics ? <>
@@ -366,6 +366,16 @@ function LiveForecastPanel({data, isError}: {data?: LiveFeed; isError:boolean}) 
     </> : <div className="text-yellow-400">Sin estimación vigente · esperando datos recientes e historial suficiente.</div>}
     {learned ? <div className="rounded border border-neutral-700 p-3 text-sm">XGBoost calibrado experimental: YES {pct(learned.yes)} · NO {pct(1-learned.yes)} · hace {Math.max(0,now-learned.generated_at).toFixed(0)} s</div> :
     <div className="text-xs text-neutral-400">XGBoost: esperando modelo entrenado e información suficiente.</div>}
+    {forecast?.brti_yes != null ? <div className="rounded border border-cyan-800 p-3 text-sm"><div className="font-semibold text-cyan-300">BRTI · modelo del promedio de liquidación</div><div>YES {pct(forecast.brti_yes)} · NO {pct(1-forecast.brti_yes)}</div><div className="text-xs text-neutral-400">Experimental, volatilidad Coinbase; aún sin calibración prospectiva.</div></div> :
+    <div className="text-xs text-neutral-400">Modelo BRTI: esperando índice oficial y datos suficientes.</div>}
+    <div className="grid grid-cols-2 gap-2 text-xs">
+      <div className="border border-neutral-800 rounded p-2">Índice BRTI: {active && data?.context?.brti && now-data.context.brti.event_at<=10 ? usd(data.context.brti.price):'Sin datos vigentes'}</div>
+      <div className="border border-neutral-800 rounded p-2">Kraken BTC/USD: {active && data?.context?.kraken && now-data.context.kraken.event_at<=10? usd(data.context.kraken.mid):'Sin datos vigentes'}</div>
+      <div className="border border-neutral-800 rounded p-2">Diferencia Kraken − Coinbase: {active && data?.context?.cross_exchange_spread!=null && data.context.kraken && now-data.context.kraken.event_at<=10? usd(data.context.cross_exchange_spread):'—'}</div>
+      <div className="border border-neutral-800 rounded p-2">Desequilibrio de libro YES/NO: {active && data?.context?.book && now-data.context.book.received_at<=15?(100*data.context.book.imbalance).toFixed(1)+'%':'Sin libro vigente'}</div>
+      <div className="border border-neutral-800 rounded p-2">Régimen volatilidad: {forecast?.regime?({high:'Alta',normal:'Normal',low:'Baja'}[forecast.regime.label]??forecast.regime.label)+' · '+forecast.regime.ratio.toFixed(2)+'×':'—'}</div>
+      <div className="border border-neutral-800 rounded p-2">Promedio oficial último minuto: {active && data?.context?.brti_1hz?.final_minute && now-data.context.brti_1hz.event_at<=3?usd(data.context.brti_1hz.final_minute.average)+' · '+data.context.brti_1hz.final_minute.count+'/60':'—'}</div>
+    </div>
     <div className="text-xs text-yellow-400">No se ha demostrado ventaja estable frente al mercado. No garantiza resultados.</div>
   </section>
 }
@@ -410,6 +420,18 @@ function StreamingLivePanels() {
   </>
 }
 
+function ForwardAuditPanel() {
+  const {data,isError}=useQuery({queryKey:['btc-forward-audit'],queryFn:fetchForwardAudit,refetchInterval:60000,retry:false})
+  const rows=data?.metrics.filter(m=>[1,5,10,14].includes(m.minute))??[]
+  return <section className="p-4 border-b border-neutral-800 text-sm space-y-2">
+    <div className="font-bold">VALIDACIÓN PROSPECTIVA · RESULTADOS OFICIALES</div>
+    <div className="text-xs text-neutral-400">Un registro previo al cierre por minuto y contrato; sin reconstrucción posterior. Últimos 30 días.</div>
+    {isError?<div className="text-yellow-400 text-xs">Auditoría no disponible</div>:<div>{data?.contracts??0} contratos · {data?.snapshots??0} registros · {data?.settled??0} registros liquidados</div>}
+    {rows.length>0?<div className="overflow-auto"><table className="w-full text-xs"><thead><tr><th>Modelo</th><th>Min</th><th>N</th><th>Aciertos</th><th>Brier ↓</th></tr></thead><tbody>{rows.map(r=><tr key={r.model+'-'+r.minute} className="border-t border-neutral-800 text-center"><td>{r.model}</td><td>{r.minute}</td><td>{r.samples}</td><td>{(100*r.accuracy).toFixed(1)}%</td><td>{r.brier.toFixed(3)}</td></tr>)}</tbody></table></div>:<div className="text-neutral-400 text-xs">Aún no hay suficientes resultados oficiales en los minutos de comparación.</div>}
+    <div className="text-xs text-neutral-500">Las muestras pueden variar por modelo; no son ganancias ni garantía de futuros aciertos.</div>
+  </section>
+}
+
 export function BtcMarketView() {
   const [interval, setInterval_] = useState<BtcInterval>('1m')
   const [lookback, setLookback] = useState<BtcLookback>('1d')
@@ -452,6 +474,7 @@ export function BtcMarketView() {
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-y-auto bg-neutral-950 text-neutral-100" style={{ fontFamily: "-apple-system, 'Trebuchet MS', Roboto, Ubuntu, sans-serif" }}>
       <StreamingLivePanels />
+      <ForwardAuditPanel />
       <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 p-4">
         <div className="text-sm font-bold text-white">
           EXPERIMENTO FIJO · PRIMER MINUTO

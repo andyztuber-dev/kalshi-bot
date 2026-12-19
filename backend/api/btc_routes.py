@@ -459,7 +459,10 @@ async def research_report():
     """Read an offline benchmark artifact only; never train or submit orders on request."""
     import json
     from pathlib import Path
-    path = Path(__file__).resolve().parents[1] / "btcmarket/artifacts/research_report_v1.json"
+    root = Path(__file__).resolve().parents[1] / "btcmarket/artifacts"
+    path = root / "research_report_v2.json"
+    if not path.exists():
+        path = root / "research_report_v1.json"
     if not path.exists():
         return {"status": "pending", "simulation": True}
     try:
@@ -504,3 +507,9 @@ async def live_stream():
 
     return StreamingResponse(generate(), media_type="text/event-stream",
         headers={"Cache-Control":"no-cache, no-transform","X-Accel-Buffering":"no"})
+
+
+@router.get("/forward-audit")
+async def forward_audit():
+    from backend.btcmarket.forecast_audit import report
+    return await asyncio.to_thread(report)
