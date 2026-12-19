@@ -5,6 +5,7 @@ import sqlite3
 from collections import Counter
 from datetime import datetime, timezone
 
+from backend.btcmarket.coinbase_windows import CLOSE_GRACE
 from . import BOOK_TARGET, GOAL, STEP
 
 NAMES = ("base","v5","cat","mix","depth")
@@ -116,7 +117,7 @@ def summarize(db,now):
     first = db.execute("SELECT first FROM experiment").fetchone()[0]
     stats = {name:Counter(hits=0,n=0,up=0,up_hits=0,down=0,down_hits=0,base_hits=0)
              for name in NAMES}
-    paired = pending = books = unmatched = total = only_v5 = only_base = 0
+    paired = pending = no_close = books = unmatched = total = only_v5 = only_base = 0
     recent = []
     live = None
     for row in db.execute("SELECT t,made,data,base,final,paired,book IS NOT NULL AS depth FROM calls ORDER BY t DESC"):
@@ -129,7 +130,10 @@ def summarize(db,now):
         actual = None if row["final"] is None else outcome(data,row["final"])
         if actual is not None:
             books += row["depth"]
-        if actual is None:
+        overdue = actual is None and now >= t+STEP+CLOSE_GRACE
+        if overdue:
+            no_close += 1
+        elif actual is None:
             pending += 1
         elif row["paired"] is None:
             unmatched += 1
@@ -154,7 +158,7 @@ def summarize(db,now):
         if len(recent)<20 or t==current:
             item = dict(start=t, end=t+STEP, made=row["made"], reference=data["reference"],
                         final=row["final"],actual=actual, directions={k:side(v) for k,v in scores.items()},
-                        number=row["paired"])
+                        number=row["paired"],no_close=overdue)
             if t==current:
                 live = dict(item, group=data["group"],evidence=data["evidence"],
                             regime=data["regime"], momentum=data["momentum"],
@@ -162,7 +166,7 @@ def summarize(db,now):
             recent.append(item)
     eligible = max(0,(current-first)//STEP + int(now-current>=60 or live is not None))
     return dict(simulation=True,source="Coinbase BTC-USD", first=first, goal=GOAL,
-                pairs=min(GOAL,paired), completed=paired>=GOAL, pending=pending,
+                pairs=min(GOAL,paired), completed=paired>=GOAL, pending=pending, no_close=no_close,
                 missing=max(0,eligible-total), unmatched=unmatched, total=total,
                 book_count=books,book_target=BOOK_TARGET, live=live, history=recent,
                 v5_only=only_v5,base_only=only_base, stats=stats)

@@ -1,0 +1,7 @@
+.cb-repair {margin-top:14px;padding:14px;background:#182334;border:1px solid #475366;border-radius:10px;font-size:13px;color:#b9cde2;line-height:1.45}
+.cb-repair .cb-line {display:flex;align-items:baseline;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin-top:11px}
+.cb-repair strong,.v5 .cb-repair strong{display:block;color:#ffda91;margin:0 0 5px;font-size:15px}
+.cb-repair b{color:#e6f2ff}
+.cb-repair progress,.v5 .cb-repair progress{display:block;width:100%;height:6px;margin:5px 0 9px;border-radius:3px;overflow:hidden;border:0;accent-color:#83c5ff;background:#32465c}
+.cb-repair progress::-webkit-progress-bar{background:#32465c}
+.cb-repair progress::-webkit-progress-value,.v5 .cb-repair progress::-webkit-progress-value{background:#83c5ff}

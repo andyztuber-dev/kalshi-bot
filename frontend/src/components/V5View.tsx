@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Recovery, recentCoverage, type Coverage } from './CoinbaseRecovery'
 import './v5.css'
 
 type Model = 'base' | 'v5' | 'cat' | 'mix' | 'depth'
 type Side = 'SUBE' | 'BAJA'
 type Result = { start:number, end:number, made:number, reference:number, final:number|null,
-  directions:Partial<Record<Model,Side>>, actual:Side|null, number:number|null }
+  directions:Partial<Record<Model,Side>>, actual:Side|null, number:number|null, no_close?:boolean }
 type Live = Result & { regime:number, momentum:number, cat_vote:Side, light_vote:Side,
   group:'disagree'|'close'|'clear',
   evidence:{n:number,hits:number,level:'positive'|'uncertain'|'collecting',low?:number,high?:number} }
@@ -17,6 +18,7 @@ type Dashboard = {
   book_count:number,book_target:number,depth_samples:number,latest_book:number|null,
   live:Live|null,history:Result[],stats:Record<Model,Score>,issues:string[],
   v5_only:number,base_only:number
+  coverage?:Coverage,no_close?:number
 }
 const names:Record<Model,string> = {base:'Híbrido actual',v5:'V5',cat:'CatBoost',mix:'30 y 365 días',depth:'DeepLOB'}
 const models = Object.keys(names) as Model[]
@@ -57,26 +59,30 @@ export default function V5View(){
   const start=Math.floor(now/900)*900
   const next=Math.max(start+900,d.first)
   const waiting=!stale&&now>=d.first&&now-start<60
-  const status=stale?'Datos atrasados':d.training==='ready'||d.training==='refresh'?'En seguimiento':'Preparando datos'
+  const coverage=stale?null:recentCoverage(d,now)
+  const recovering=coverage && coverage.consecutive<coverage.v5_need
+  const ready=d.training==='ready'||d.training==='refresh'
+  const status=stale?'Datos atrasados':recovering?'En recuperación':!coverage?'Verificando datos':ready?'En seguimiento':'Preparando datos'
   const bookStatus=d.depth==='trial'?'En prueba independiente':d.depth==='training'?'Entrenando':d.depth==='validation'?'Sin mejora en validación':'Recopilando profundidad'
   const issues:Record<string,string>={signal:'señal',training:'entrenamiento',annual:'historial anual',book:'libro de órdenes',
-    results:'cierres',baseline:'híbrido actual',depth:'DeepLOB',status:'estado'}
+    results:'cierres',baseline:'híbrido actual',depth:'DeepLOB',status:'estado',coverage:'velas de Coinbase'}
   return <main className="v5"><div className="v5inner">
     <div className="v5head"><div><small>COINBASE · BTC/USD · 15 MIN</small><h1>Comparación V5</h1></div>
-      <span className={'v5pill '+(stale?'warn':'')}>{status}</span></div>
+      <span className={'v5pill '+(stale||!coverage||recovering?'warn':'')}>{status}</span></div>
     {d.issues.length>0&&<p role="status" className="warn">Reintentando la conexión para {d.issues.map(k=>issues[k]||k).join(', ')}.</p>}
     <div className="v5grid">
       <article>
-        <div className="between"><h2>Predicción fija</h2><b>{stale?'—':fmt(Math.max(0,Math.ceil((live?.end??next)-now)))}</b></div>
+        <div className="between"><h2>Predicción fija</h2><b>{stale||(!live&&(recovering||!coverage||!ready))?'—':fmt(Math.max(0,Math.ceil((live?.end??next)-now)))}</b></div>
         {live?<><div className="v5big"><Signal value={live.directions.v5}/></div>
           <p>{clock(live.start)} – {clock(live.end)} · {dollars.format(live.reference)}</p>
           <div className="between"><span>CatBoost del V5</span><Signal value={live.cat_vote}/></div>
           <div className="between"><span>LightGBM del V5</span><Signal value={live.light_vote}/></div>
           <p>Volatilidad {live.regime>0?'alta':live.regime<0?'baja':'normal'} · {Math.abs(live.momentum)<.5?'Movimiento lateral':live.momentum>0?'Impulso alcista':'Impulso bajista'}</p>
           <p>Guardada a las {clock(live.made,true)} · Se conserva hasta el cierre.</p></>:
-          <><strong>{stale?'Sin conexión reciente':waiting?'Comprobando la vela cerrada':'Esperando el próximo intervalo'}</strong>
-          <p>{stale?'Se oculta cualquier señal caducada.':waiting?'El cálculo solo se admite en el primer minuto.':'Próximo cálculo a las '+clock(next)}</p>
-          <p>Solo precios, volumen y profundidad de Coinbase. El modelo no genera señales para intervalos pasados.</p></>}
+          <><strong>{stale?'Sin conexión reciente':recovering?'V5 sin señal vigente':!coverage?'Verificando Coinbase':!ready?'Preparando el modelo':waiting?'Comprobando la vela cerrada':'Esperando el próximo intervalo'}</strong>
+          {recovering?<Recovery data={coverage} now={now}/>:
+            <p>{stale?'Se oculta cualquier señal caducada.':!coverage||!ready?'Revisión automática en curso.':waiting?'El cálculo solo se admite en el primer minuto.':'Próximo cálculo a las '+clock(next)}</p>}
+          <p>Solo datos de Coinbase. Las señales omitidas no se reconstruyen.</p></>}
       </article>
       <article>
         <div className="between"><h2>Prueba en paralelo</h2><b>{d.pairs} / {d.goal}</b></div>
@@ -85,6 +91,7 @@ export default function V5View(){
         <p>Solo cuentan los cierres con la misma hora y referencia inicial. Al llegar a {d.goal} se conserva la comparación y ningún modelo se sustituye automáticamente.</p>
         <div className="v5numbers">{[[d.pending,'Pendientes'],[d.missing,'Sin señal V5'],[d.unmatched,'Sin pareja']].map(([v,k])=>
           <div key={k}><b>{v}</b><span>{k}</span></div>)}</div>
+        {!!d.no_close&&<p className="warn">En revisión por falta de cierre · {d.no_close}. Solo los intervalos con cierre confirmado cuentan para el porcentaje.</p>}
       </article>
     </div>
     <article>
@@ -115,7 +122,7 @@ export default function V5View(){
         <tbody>{d.history.map(h=><tr key={h.start}>
           <td>{new Date(h.start*1000).toLocaleDateString('es',{month:'short',day:'numeric'})} · {clock(h.start)}</td>
           <td><Signal value={h.directions.v5}/></td><td><Signal value={h.directions.base}/></td>
-          <td>{h.actual?<Signal value={h.actual}/>:'Pendiente'}</td>
+          <td>{h.actual?<Signal value={h.actual}/>:h.no_close?'Sin cierre confirmado':'Pendiente'}</td>
           <td>{dollars.format(h.reference)}</td><td>{h.final==null?'—':dollars.format(h.final)}</td></tr>)}</tbody></table></div>}
       <p>Solo simulación · Sin órdenes · Hora local · Última lectura a las {clock(d.updated,true)}</p>
     </article>

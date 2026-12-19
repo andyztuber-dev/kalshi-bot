@@ -1,3 +1,4 @@
+import { HybridRecovery } from './CoinbaseRecovery'
 import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { fetchBtcCandles, fetchLiveFeed, fetchForwardAudit, BTC_STREAM_URL, type LiveFeed, fetchBtcHistory, fetchKalshiCandles, fetchHybridPrediction, fetchPredictionHistory, fetchResearchReport, fetchNeuralReport, fetchDirectionReport, fetchDirectionAudit, type HybridPrediction, type BtcInterval, type BtcLookback } from '../api'
@@ -284,9 +285,9 @@ function HybridHistory({source}: {source: 'kalshi' | 'coinbase'}) {
   const settled=data.correct+data.incorrect
   return <div className="mt-3 text-sm space-y-2 border-t border-neutral-800 pt-3">
     <div className="font-bold">Resultados registrados · {kalshi?'Kalshi (liquidación oficial)':'Coinbase (dirección BTC 15 min)'}</div>
-    <div>Total: {data.total} · Aciertos: {data.correct} · Errores: {data.incorrect} · Pendientes: {data.pending}</div>
+    <div>Total: {data.total} · Aciertos: {data.correct} · Errores: {data.incorrect} · Pendientes: {data.pending}{!!data.no_close && ' · Sin cierre confirmado '+data.no_close}</div>
     <div>Precisión en vivo: {settled?(100*data.correct/settled).toFixed(2)+'% ('+settled+' resueltos)':'Sin resultados'}</div>
-    <div className="max-h-64 overflow-auto">{data.history.map(r=><div key={r.ticker} className="border-t border-neutral-800 py-2 text-xs">{new Date(r.due*1000).toLocaleString()} · {kalshi?r.ticker+' · '+(r.response.method==='market_reference'?'Mercado · ':'Híbrido · '):''}{r.response.prediction.up>=50?(kalshi?'YES':'Alcista'):(kalshi?'NO':'Bajista')} · {kalshi?'Resultado oficial: '+(r.official_result?.toUpperCase()??'pendiente'):usd(r.response.reference_price)+' → '+usd(r.final_price)} · {r.outcome==='correct'?'Acierto':r.outcome==='incorrect'?'Error':'Pendiente'}</div>)}</div>
+    <div className="max-h-64 overflow-auto">{data.history.map(r=><div key={r.ticker} className="border-t border-neutral-800 py-2 text-xs">{new Date(r.due*1000).toLocaleString()} · {kalshi?r.ticker+' · '+(r.response.method==='market_reference'?'Mercado · ':'Híbrido · '):''}{r.response.prediction.up>=50?(kalshi?'YES':'Alcista'):(kalshi?'NO':'Bajista')} · {kalshi?'Resultado oficial: '+(r.official_result?.toUpperCase()??'pendiente'):usd(r.response.reference_price)+' → '+usd(r.final_price)} · {r.outcome==='correct'?'Acierto':r.outcome==='incorrect'?'Error':r.outcome==='no_close'?'Sin cierre confirmado':'Pendiente'}</div>)}</div>
   </div>
 }
 
@@ -375,7 +376,7 @@ function DirectionEvidence() {
       <div className="text-neutral-400">Selección previa a prueba: {r.selected_on_validation==='Neutral_50'?'Referencia neutral (sin dirección)':r.selected_on_validation}</div>
       <details><summary className="cursor-pointer">Comparar modelos históricos</summary><div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-left"><thead><tr><th>Modelo</th><th>Aciertos</th><th>Brier ↓</th></tr></thead><tbody>{Object.entries(r.test_metrics??{}).map(([name,m])=><tr key={name} className="border-t border-neutral-800"><td className="py-1">{name}</td><td>{pct(m.accuracy)}</td><td>{m.brier?.toFixed(4)??'—'}</td></tr>)}</tbody></table></div></details>
     </>}
-    {a?.status==='ok'?<div className="space-y-1"><div>En vivo · {a.records} pronósticos guardados · {a.pending} pendientes</div><div>Aciertos en ventanas sin solapamiento: {pct(a.nonoverlapping.accuracy)} · {a.nonoverlapping.samples} liquidadas · Brier {a.nonoverlapping.brier?.toFixed(4)??'—'}</div><div className="text-neutral-400">Todas las ventanas móviles: {pct(a.rolling.accuracy)} · {a.rolling.samples} liquidadas (solapadas)</div>{a.nonoverlapping.samples<100&&<div className="text-yellow-400">Muestra prospectiva aún insuficiente.</div>}</div>:<div className="text-neutral-400">Auditoría prospectiva pendiente.</div>}
+    {a?.status==='ok'?<div className="space-y-1"><div>En vivo · {a.records} pronósticos guardados · {a.pending} pendientes{!!a.no_close && " · Sin cierre confirmado "+a.no_close}</div><div>Aciertos en ventanas sin solapamiento: {pct(a.nonoverlapping.accuracy)} · {a.nonoverlapping.samples} liquidadas · Brier {a.nonoverlapping.brier?.toFixed(4)??'—'}</div>{!a.fixed&&<div className="text-neutral-400">Todas las ventanas móviles: {pct(a.rolling.accuracy)} · {a.rolling.samples} liquidadas (solapadas)</div>}{a.nonoverlapping.samples<100&&<div className="text-yellow-400">Muestra prospectiva aún insuficiente.</div>}</div>:<div className="text-neutral-400">Auditoría prospectiva pendiente.</div>}
   </section>
 }
 
@@ -409,7 +410,7 @@ function CoinbaseHybrid() {
   return <section className="p-4 space-y-3">
     <div className="font-bold text-white">BTC · PREDICCIÓN FIJA 15M</div>
     <div className="text-sm">{new Date(start*1000).toLocaleTimeString()} — {new Date((start+900)*1000).toLocaleTimeString()}</div>
-    {current ? <div style={{fontSize:42,fontWeight:800,textAlign:'center',padding:20,color:up?'#26d6a0':'#f05263'}}>{up?'↑ SUBE':'↓ BAJA'}</div> : <div className="text-yellow-400">Sin predicción válida para este período</div>}
+    {current ? <div style={{fontSize:42,fontWeight:800,textAlign:'center',padding:20,color:up?'#26d6a0':'#f05263'}}>{up?'↑ SUBE':'↓ BAJA'}</div> : <><div className="text-yellow-400">Sin predicción vigente para este intervalo</div><HybridRecovery/></>}
     <div className="text-xs text-neutral-400">Resultado fijo hasta el cierre. BTC/USD Coinbase; igualdad cuenta como baja. Solo análisis.</div>
     <details><summary>Validación histórica</summary>{data?.validation&&<ValidationMetrics model={data}/>}<DirectionEvidence /></details>
   </section>

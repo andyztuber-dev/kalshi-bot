@@ -1,10 +1,11 @@
 """API routes for the KXBTC15M market data module: candles, live market, and orderbook history."""
 from datetime import timedelta
 
+import httpx
 from fastapi import APIRouter
 
 from backend.btcmarket import candles as candles_mod
-from backend.btcmarket import kalshi_poll
+from backend.btcmarket import kalshi_poll, coinbase_windows as windows
 
 router = APIRouter(prefix="/api/btc", tags=["btc"])
 
@@ -117,29 +118,72 @@ def _save_hybrid(response, due):
         db.execute(_hybrid_log.insert().values(ticker=response["ticker"], due=due, response=response, outcome="pending"))
         db.commit()
 
+_history_lock = asyncio.Lock()
+_next_close_check = {}
+
+
+async def _hybrid_inputs(reference):
+    """Keep historical context but insist on a verified final hour from Coinbase."""
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        fresh,source = await windows.minutes(client,reference,windows.HYBRID_BARS)
+    coverage = windows.coverage(fresh,reference,source)
+    if coverage["consecutive"] < windows.HYBRID_BARS:
+        return [], coverage
+    cached = await asyncio.to_thread(candles_mod.get_cached_candles,60,timedelta(days=1))
+    older = [c for c in cached if c["time"] < fresh[0][0] and c["volume"]>0]
+    return older + [dict(time=t,open=o,high=h,low=l,close=c,volume=v)
+                    for t,o,h,l,c,v in fresh],coverage
+
+
+async def _recheck_closes(now):
+    # Never hold the issuance lock (or a DB transaction) during remote settlement.
+    with SessionLocal() as db:
+        pending = db.execute(select(_hybrid_log).where(
+            _hybrid_log.c.outcome=="pending",_hybrid_log.c.due<=now-10,
+            _hybrid_log.c.ticker.like("BTCUSD-FIXED15M-%")
+        ).order_by(_hybrid_log.c.due.desc())).mappings().all()
+    due = [r for r in pending if _next_close_check.get(r["ticker"],0)<=now][:4]
+    if not due:
+        return
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        for row in due:
+            key,end = row["ticker"],int(row["due"])
+            _next_close_check[key] = now + windows.retry_delay(now-end)
+            try:
+                bars,_ = await windows.minutes(client,end,1)
+            except windows.RETRY_ERRORS as exc:
+                logging.warning("Coinbase close unavailable %s: %s",key,type(exc).__name__)
+                continue
+            if not bars:
+                continue
+            final = bars[-1][4]
+            p = row["response"]
+            hit = (final > p["reference_price"]) == (p["prediction"]["up"] >= 50)
+            with SessionLocal() as db:
+                db.execute(update(_hybrid_log).where(
+                    _hybrid_log.c.ticker==key,_hybrid_log.c.outcome=="pending"
+                ).values(final_price=final, outcome="correct" if hit else "incorrect"))
+                db.commit()
+            _next_close_check.pop(key,None)
+
+
 @router.get("/hybrid-history")
 async def hybrid_history():
-    async with _hybrid_lock:
-        _hybrid_table()
-        rows = await candles_mod.get_candles("1m", "1d")
-        now = time.time()
-        prices = {c["time"] + 60: c["close"] for c in rows if c["time"] + 60 <= now and c["volume"] > 0}
-        with SessionLocal() as db:
-            pending = db.execute(select(_hybrid_log).where(_hybrid_log.c.outcome == "pending")).mappings().all()
-            for row in pending:
-                final = prices.get(row["due"])
-                if final is None:
-                    continue
-                p = row["response"]
-                actual_up = final > p["reference_price"]
-                predicted_up = p["prediction"]["up"] >= 50
-                outcome = "correct" if actual_up == predicted_up else "incorrect"
-                db.execute(update(_hybrid_log).where(_hybrid_log.c.ticker == row["ticker"]).values(final_price=final, outcome=outcome))
-            db.commit()
-            records = db.execute(select(_hybrid_log).order_by(_hybrid_log.c.due.desc())).mappings().all()
-        counts = {k: sum(r["outcome"] == k for r in records) for k in ("correct", "incorrect", "pending")}
-        return {"total": len(records), **counts, "history": [dict(r) for r in records[:50]]}
-
+    _hybrid_table()
+    if not _history_lock.locked():
+        async with _history_lock:
+            await _recheck_closes(time.time())
+    with SessionLocal() as db:
+        records = [dict(r) for r in db.execute(
+            select(_hybrid_log).order_by(_hybrid_log.c.due.desc())).mappings()]
+    now = time.time()
+    for row in records:
+        # A display state only. A subsequently published exact close remains eligible.
+        if row["outcome"]=="pending" and now>=row["due"]+windows.CLOSE_GRACE:
+            row["outcome"]="no_close"
+    counts = {k: sum(r["outcome"] == k for r in records)
+              for k in ("correct","incorrect","pending","no_close")}
+    return {"total": len(records), **counts, "history": records[:50]}
 
 
 _hybrid_training_lock = asyncio.Lock()
@@ -224,20 +268,12 @@ async def get_hybrid():
 
             models, weights, report = _hybrid_model
 
-            rows = await candles_mod.get_candles(
-                "1m", "1d"
-            )
-
-            now = time.time()
-
-            closed = sorted(
-                (c for c in rows if c["time"] + 60 <= reference and c["volume"] > 0),
-                key=lambda c: c["time"]
-            )
-
-            # Never relabel an old candle as a fresh 15-minute prediction.
-            if len(closed) < 60 or closed[-1]["time"] + 60 != reference or now-reference >= 60:
-                return {"status": "waiting_data"}
+            try:
+                closed, coverage = await _hybrid_inputs(reference)
+            except windows.RETRY_ERRORS:
+                return {"status":"waiting_data", "reason":"coinbase_unavailable"}
+            if not closed or time.time()-reference >= 60:
+                return {"status":"waiting_data","coverage":coverage}
 
             result = await asyncio.to_thread(
                 hybrid_model.predict,

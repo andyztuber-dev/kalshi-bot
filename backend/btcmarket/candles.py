@@ -358,7 +358,23 @@ async def backfill_direction_history():
     """Repair one bounded historical 299-minute block per run, no invented data."""
     import asyncio
     import time
+    from backend.btcmarket import coinbase_windows as windows
     now = int(time.time() // 60)*60
+    # Maintain the minute cache even when there are no dashboard visitors.
+    # Exchange ticker placeholders have zero volume and cannot close a forecast.
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            recent,_ = await windows.minutes(client,now,5)
+        if recent:
+            def reconcile():
+                closed = [dict(open_time=datetime.fromtimestamp(t,timezone.utc).replace(tzinfo=None),
+                               open=o,high=h,low=l,close=c,volume=v)
+                          for t,o,h,l,c,v in recent]
+                with SessionLocal() as db:
+                    _upsert_candles(db,closed,60)
+            await asyncio.to_thread(reconcile)
+    except windows.RETRY_ERRORS as exc:
+        logger.warning("Coinbase minute refresh interrupted: %s",type(exc).__name__)
     floor = now - 7*86400
     # Do not contend with the immediate five-minute candle reconciler.
     ceiling = now - 5*60

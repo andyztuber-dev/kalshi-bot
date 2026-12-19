@@ -40,3 +40,24 @@ snapshot live under `V5_HOME` (default `/data/coinbase-v5` on Railway).
 
 Run `python -m unittest discover -s tests -p 'test_v5.py'` in the repo root.
 Use a temporary V5_HOME and an isolated test database for local integration checks.
+
+## Coinbase outage recovery
+
+- The fixed hybrid and V5 read BTC-USD only. If Advanced Trade misses a required
+  minute, Coinbase Exchange can supply that exact bar. The data check rejects
+  open, off-grid, non-finite, invalid OHLC and zero-volume bars. A genuine halt
+  stays a gap. No interpolation, shifted reference, Kalshi price or new model.
+- The coverage object on /api/v5/status is a minute-by-minute data check,
+  independent of the forecast deadline. The hybrid needs the last 60 minutes,
+  V5 the last 241. Times are conditional on uninterrupted data and round up to
+  the next valid quarter hour. A worker restart can train at the last complete
+  cutoff with the existing two-day limit. Historical gaps are excluded.
+- A saved call without its exact closing minute after five minutes appears as
+  no_close, excluded from pending and from scored calls. Checks continue at a
+  reduced frequency. Only a real, exact later publication can resolve it.
+  The stored prediction, issue time and starting price are never rewritten.
+- The direction audit prefers fixed observations, keeping legacy rolling
+  observations separate. The 500-pair inclusion rules are unchanged.
+
+Run the full test suite with an isolated database, including
+`test_coinbase_recovery.py`, `test_rolling_direction.py` and `test_v5.py`.

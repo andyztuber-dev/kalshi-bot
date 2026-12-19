@@ -145,7 +145,10 @@ def train(rows, cutoff):
     close = frame30.close
     future = close.shift(-15)
     ids = x.index[(x.index>=cutoff-30*DAY+3660) & (x.index+STEP<=cutoff)]
-    ids = ids[future.loc[ids].notna()]
+    # Apply the same continuity rule in training and live inference. Also exclude
+    # labels that would straddle an interruption inside the 15-minute outcome.
+    intact = close.rolling(241+15).count().shift(-15).eq(241+15)
+    ids = ids[intact.loc[ids]]
     target = (future.loc[ids]>close.loc[ids]).astype(int)
     if len(ids)<2000 or target.nunique()!=2 or cutoff-ids[-1]>3600:
         raise ValueError("waiting for 30-day history")
@@ -193,7 +196,7 @@ def long_features(q):
 def train_year(rows,end):
     q = frame(rows,STEP,end)
     p = q.close
-    mask = (q.index>=end-365*DAY)&(q.index+STEP<end)&p.notna()&p.shift(-1).notna()&p.shift(1).notna()
+    mask = (q.index>=end-365*DAY)&(q.index+STEP<end)&p.rolling(98).count().shift(-1).eq(98)
     if mask.sum()<34000 or q.index.min()>end-365*DAY+STEP:
         raise ValueError("waiting for annual history")
     return logit(.002).fit(long_features(q)[mask],(p.shift(-1)>p)[mask].astype(int))

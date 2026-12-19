@@ -9,6 +9,7 @@ from collections import deque
 
 from sqlalchemy import create_engine
 
+from backend.btcmarket import coinbase_windows as windows
 from . import ROOT, STEP, BOOK_TARGET
 from . import coinbase, depth, journal, models
 from .models import DAY
@@ -20,6 +21,16 @@ def boundary(t):
     return int(t//STEP)*STEP
 
 
+def training_cutoff(rows, end):
+    # A restart during an outage must not make the previous complete day unusable.
+    # Retain the *true* cutoff so the existing two-day model expiry still applies.
+    valid = {r[0] for r in windows.clean(rows,end-3*DAY,end,60)}
+    for stop in range(boundary(end),end-2*DAY,-STEP):
+        if all(t in valid for t in range(stop-(windows.V5_BARS+15)*60,stop,60)):
+            return end if end-stop < STEP else stop
+    return None
+
+
 class Experiment:
     def __init__(self,db,source,client):
         self.db,self.source,self.client = db,source,client
@@ -27,6 +38,7 @@ class Experiment:
         self.books = deque(maxlen=80)
         self.state = {"training":"loading","annual":"loading","depth":"collecting"}
         self.errors = {}
+        self.next_check = {}
         self.first = db.execute("SELECT first FROM experiment").fetchone()[0]
 
     def snapshot(self):
@@ -63,14 +75,20 @@ class Experiment:
         cutoff = int(now//60)*60
         self.state["training"] = "loading" if self.models is None else "refresh"
         rows = await asyncio.to_thread(journal.read_candles,self.source,cutoff-32*DAY,cutoff)
-        if len(rows)<32000:
+        cutoff = training_cutoff(rows,cutoff)
+        if len(rows)<32000 or cutoff is None:
             self.state["training"] = "history"
             return 90
+        if self.models is not None and self.models.asof == cutoff:
+            self.state["training"] = "ready"
+            return 900
         fitted = await asyncio.to_thread(models.train,rows,cutoff)
         self.models = fitted
         self.state.update(training="ready",trained=cutoff,training_n=fitted.samples)
         log.info("V5 fitted on %s completed BTC-USD periods",fitted.samples)
         # Daily, well away from the first-minute issue deadline.
+        if now-cutoff >= STEP:
+            return 900
         return DAY - (time.time()-600)%DAY
 
     def quarters(self,start,end):
@@ -102,6 +120,24 @@ class Experiment:
             self.db.executemany("INSERT OR IGNORE INTO quarters VALUES(?,?,?,?,?,?)",rows)
         return 1
 
+    async def observe(self, end):
+        rows,source = await windows.minutes(self.client,end,windows.V5_BARS,
+                                             primary=coinbase.candles,count=300)
+        previous = self.state.get("coverage")
+        if previous is None or previous["through"] <= end:
+            self.state["coverage"] = windows.coverage(rows,end,source)
+        return rows
+
+    async def monitor(self):
+        # Keep recovery visible between opening attempts, including after a restart.
+        now = time.time()
+        end = int(now//60)*60
+        if now < end+6:
+            return end+6-now
+        if self.state.get("coverage",{}).get("through") != end:
+            await self.observe(end)
+        return max(1,end+66-time.time())
+
     async def opening(self):
         now = time.time()
         t = boundary(now)
@@ -112,9 +148,10 @@ class Experiment:
             return 1
         # Coinbase may publish its closed candle a few seconds into the quarter.
         # Recheck the timestamp after I/O, feature construction and inference.
-        recent = await coinbase.candles(self.client,t-300*60,t,60)
-        if len(recent)<241 or recent[-1][0]!=t-60:
-            return 3
+        recent = await self.observe(t)
+        n = windows.streak(recent,t)
+        if n < windows.V5_BARS:
+            return 15 if n else 3
         cached = await asyncio.to_thread(journal.read_candles,self.source,t-2*DAY,t-300*60)
         candles = cached+recent
         q = self.quarters(t-2*DAY,t-STEP)
@@ -149,18 +186,25 @@ class Experiment:
 
     async def settle(self):
         now = time.time()
-        due = self.db.execute("SELECT t FROM calls WHERE final IS NULL AND t+900+10<=? ORDER BY t DESC LIMIT 10",
-                              (now,)).fetchall()
+        due = [r["t"] for r in self.db.execute(
+            "SELECT t FROM calls WHERE final IS NULL AND t+900+10<=? ORDER BY t DESC",(now,))
+               if self.next_check.get(r["t"],0)<=now][:4]
         if not due:
-            return min(60,max(2,boundary(now)+STEP+11-now))
-        for item in due:
-            t = item["t"]
-            rows = await coinbase.candles(self.client,t,t+STEP,60)
-            if rows and rows[-1][0]==t+STEP-60:
+            return min(15,max(2,boundary(now)+STEP+11-now))
+        error = None
+        for t in due:
+            self.next_check[t] = now+windows.retry_delay(now-t-STEP)
+            try:
+                rows,_ = await windows.minutes(self.client,t+STEP,1,primary=coinbase.candles)
+            except windows.RETRY_ERRORS as exc:
+                error = exc
+                continue
+            if rows:
                 journal.settle(self.db,t,rows[-1][4],time.time())
-            if len(due)>1:
-                await asyncio.sleep(1)
-        return 15
+                self.next_check.pop(t,None)
+        if error is not None:
+            raise error
+        return 5
 
     async def collect(self):
         # A sequence is useful only just BEFORE the forecast, never afterwards.
@@ -190,7 +234,7 @@ class Experiment:
     async def serve(self):
         await asyncio.gather(*(self.run(key,fn,retry) for key,fn,retry in [
             ("signal",self.opening,3),("baseline",self.match,8),("results",self.settle,20),
-            ("training",self.train,90),("annual",self.backfill,20),("book",self.collect,5),
+            ("coverage",self.monitor,15),("training",self.train,90),("annual",self.backfill,20),("book",self.collect,5),
             ("depth",self.train_depth,1800),("status",self.publish,3)]))
 
 

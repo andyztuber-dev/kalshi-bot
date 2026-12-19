@@ -5,6 +5,7 @@ from datetime import timedelta
 from sqlalchemy import select,update
 from backend.models.database import SessionLocal
 from backend.btcmarket import candles
+from backend.btcmarket.coinbase_windows import CLOSE_GRACE
 
 def table():
     from backend.api.btc_routes import _hybrid_log,_hybrid_table
@@ -43,22 +44,31 @@ def summarize(rows):
                 "better_than_neutral": brier/count<.25 if count else None}
     # Exclude legacy ticker-keyed predictions, late/stale and malformed forecasts.
     valid=[]
+    fixed=[]
     for r in rows:
         p=r["response"]
         try:
             reference=float(p["reference_time"]);due=float(r["due"]);generated=float(p["generated_at"])
-            if not r["ticker"].startswith("BTCUSD-15M-") or due-reference!=900 or not reference<=generated<reference+60:continue
-            valid.append(r)
+            if due-reference!=900 or not reference<=generated<reference+60:continue
+            if (r["ticker"]==f"BTCUSD-FIXED15M-{int(reference)}" and reference%900==0
+                    and p.get("target")=="coinbase_direction_fixed_15m"):
+                fixed.append(r)
+            elif r["ticker"].startswith("BTCUSD-15M-"):
+                valid.append(r)
         except (KeyError,ValueError,TypeError):continue
     nonoverlap=[r for r in valid if int(r["response"]["reference_time"])%900==0]
-    return {"status":"ok","simulation":True,"records":len(valid),
-            "rolling":metrics(valid),"nonoverlapping":metrics(nonoverlap),
-            "pending":sum(r["outcome"]=="pending" for r in valid),
+    now=time.time()
+    group=fixed or valid
+    overdue=sum(r["outcome"]=="pending" and now>=r["due"]+CLOSE_GRACE for r in fixed)
+    return {"status":"ok","simulation":True,"records":len(group),
+            "fixed":bool(fixed),"no_close":overdue,
+            "rolling":metrics(valid),"nonoverlapping":metrics(fixed or nonoverlap),
+            "pending":sum(r["outcome"]=="pending" for r in group)-overdue,
             "note":"Overlapping windows are descriptive; fixed 15-minute grid reduces overlap, but serial dependence remains."}
 
 def report():
     t=table()
     with SessionLocal() as db:
-        rows=db.execute(select(t).where(t.c.ticker.like("BTCUSD-15M-%"),
+        rows=db.execute(select(t).where((t.c.ticker.like("BTCUSD-15M-%") | t.c.ticker.like("BTCUSD-FIXED15M-%")),
             t.c.due>=time.time()-30*86400)).mappings().all()
     return summarize(rows)
