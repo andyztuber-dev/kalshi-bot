@@ -1,0 +1,133 @@
+"""Read-only continuous BTC analytics. No order submission or paper-trade creation."""
+import asyncio
+import math
+import time
+from datetime import datetime, timedelta, timezone
+
+from backend.btcmarket import candles, kalshi_poll
+from backend.btcmarket.model import gbm_yes_probability, realized_volatility_per_second
+
+MAX_SPOT_AGE = 12
+MAX_MARKET_AGE = 15
+MAX_FORECAST_AGE = 15
+_forecast = None
+_ml = None
+_bias = None
+_bias_at = 0
+_ml_next = 0
+
+
+def fresh(timestamp, now, limit):
+    return timestamp is not None and -2 <= now - timestamp <= limit
+
+
+def live_inputs(now=None):
+    now = time.time() if now is None else now
+    market, observed = kalshi_poll.cached_market()
+    tick = candles.get_latest_tick()
+    trade_time = candles.get_latest_trade_timestamp()
+    received = tick[0].replace(tzinfo=timezone.utc).timestamp() if tick else None
+    spot_ok = bool(tick and fresh(trade_time, now, MAX_SPOT_AGE)
+                   and fresh(received, now, MAX_SPOT_AGE))
+    market_ok = bool(market and fresh(observed, now, MAX_MARKET_AGE))
+    try:
+        close = datetime.fromisoformat(market["close_time"].replace("Z", "+00:00")).timestamp()
+        opened = datetime.fromisoformat(market["open_time"].replace("Z", "+00:00")).timestamp()
+        market_ok = market_ok and opened <= now < close
+    except (TypeError, KeyError, ValueError, AttributeError):
+        close = opened = None
+        market_ok = False
+    return market, {"spot": tick[1] if spot_ok else None, "spot_trade_at": trade_time,
+                    "market_observed_at": observed, "spot_fresh": spot_ok,
+                    "market_fresh": market_ok, "close": close, "opened": opened}
+
+
+def estimate(market, info, history, now):
+    if not info["spot_fresh"] or not info["market_fresh"]:
+        return None
+    # Use only completed, contiguous real candle intervals. No artificial fallback volatility.
+    completed = [c for c in history if c["time"]+60 <= now]
+    if not completed or now-completed[-1]["time"] > 125:
+        return None
+    contiguous = [completed[-1]]
+    for c in reversed(completed[:-1]):
+        if contiguous[-1]["time"]-c["time"] != 60:
+            break
+        contiguous.append(c)
+    contiguous.reverse()
+    sigma = realized_volatility_per_second(contiguous)
+    strike = float(market.get("floor_strike") or 0)
+    bid, ask = (float(market.get(k) or 0) for k in ("yes_bid_dollars", "yes_ask_dollars"))
+    if not sigma or not math.isfinite(sigma) or strike <= 0 or not 0 <= bid <= ask <= 1 or ask <= 0:
+        return None
+    p = gbm_yes_probability(info["spot"], strike, info["close"]-now, sigma)
+    return {"ticker": market["ticker"], "generated_at": now, "close": info["close"],
+            "gbm_yes": p, "market_yes": (bid+ask)/2, "spot": info["spot"],
+            "strike": strike, "seconds_remaining": info["close"]-now,
+            "simulation": True, "experimental": True}
+
+
+async def refresh_forecast():
+    global _forecast
+    now = time.time()
+    market, info = live_inputs(now)
+    if not info["market_fresh"] or not info["spot_fresh"]:
+        _forecast = None
+        return
+    history = candles.get_cached_candles(60, timedelta(minutes=185))
+    _forecast = estimate(market, info, history, now)
+
+
+async def refresh_learned():
+    """Independent inference using existing trained model, without executing its trade routine."""
+    global _ml, _bias, _bias_at, _ml_next
+    now = time.time()
+    if now < _ml_next:
+        return
+    _ml_next = now + 15
+    market, info = live_inputs(now)
+    if not info["market_fresh"] or not info["spot_fresh"]:
+        _ml = None
+        return
+    from backend.core import btc_paper_trading as paper
+    from backend.core.btc_model_training import FEATURE_COLUMNS, get_live_settlement_bias, apply_calibration, apply_live_recalibration
+    import numpy as np
+    if not _forecast or _forecast["ticker"] != market["ticker"] or not fresh(_forecast["generated_at"], now, MAX_FORECAST_AGE):
+        _ml = None
+        return
+    model = paper._load_model()
+    if model is None:
+        _ml = None
+        return
+    if _bias is None or now-_bias_at > 300:
+        _bias = await asyncio.wait_for(get_live_settlement_bias(), timeout=8)
+        _bias_at = time.time()
+    if _bias is None:
+        _ml = None
+        return
+    ctx = await paper._build_live_features(refresh_candles=False, settlement_bias_override=_bias, fetch_live_book=False)
+    if not ctx or ctx["ticker"] != market["ticker"]:
+        _ml = None
+        return
+    X = np.array([[ctx["features"][c] for c in FEATURE_COLUMNS]])
+    if not np.isfinite(X).all():
+        _ml = None
+        return
+    prob = await asyncio.to_thread(lambda: float(model.predict_proba(X)[0,1]))
+    prob = apply_live_recalibration(apply_calibration(prob))
+    end = time.time()
+    current, fresh_info = live_inputs(end)
+    if not fresh_info["spot_fresh"] or not fresh_info["market_fresh"] or current["ticker"] != ctx["ticker"] or end-now > 15 or not math.isfinite(prob) or not 0 <= prob <= 1:
+        _ml = None
+        return
+    _ml = {"ticker": ctx["ticker"], "yes": prob, "generated_at": now}
+
+
+def snapshot():
+    now = time.time()
+    market, info = live_inputs(now)
+    valid = info["market_fresh"] and info["spot_fresh"]
+    forecast = _forecast if valid and _forecast and _forecast["ticker"] == market["ticker"] and fresh(_forecast["generated_at"], now, MAX_FORECAST_AGE) else None
+    learned = _ml if valid and _ml and _ml["ticker"] == market["ticker"] and fresh(_ml["generated_at"], now, 25) else None
+    return {"server_at": now, **info, "market": market if info["market_fresh"] else None,
+            "forecast": forecast, "learned": learned, "simulation": True}

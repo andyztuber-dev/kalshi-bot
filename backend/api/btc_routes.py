@@ -469,3 +469,15 @@ async def research_report():
         return report
     except (OSError, ValueError):
         return {"status": "invalid_report", "simulation": True}
+
+
+@router.get("/live-feed")
+async def live_feed():
+    from backend.btcmarket.live_forecast import snapshot
+    data = snapshot()
+    market = data.get("market")
+    if market:
+        data["market"] = {**{k: market.get(k) for k in ("ticker","event_ticker","title","floor_strike","open_time","close_time","rules_primary")},
+                          **{k: float(market.get(k+"_dollars",0) or 0) for k in ("yes_bid","yes_ask","no_bid","no_ask")},
+                          "volume": float(market.get("volume_fp",0) or 0)}
+    return data

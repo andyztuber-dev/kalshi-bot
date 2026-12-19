@@ -180,3 +180,20 @@ export async function fetchResearchReport(): Promise<ResearchReport> {
   const {data} = await api.get<ResearchReport>('/btc/research-report')
   return data
 }
+
+export type LiveFeed = {
+  server_at: number
+  spot: number | null
+  spot_trade_at: number | null
+  market_observed_at: number | null
+  spot_fresh: boolean
+  market_fresh: boolean
+  close: number | null
+  market: KxBtcMarket | null
+  forecast: {ticker:string; generated_at:number; close:number; gbm_yes:number; market_yes:number; spot:number; strike:number; seconds_remaining:number} | null
+  learned: {ticker:string; yes:number; generated_at:number} | null
+}
+export async function fetchLiveFeed(): Promise<LiveFeed> {
+  const {data} = await api.get<LiveFeed>('/btc/live-feed')
+  return data
+}

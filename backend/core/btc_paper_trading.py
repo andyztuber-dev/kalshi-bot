@@ -62,7 +62,7 @@ def _parse_kalshi_time(raw: Optional[str]) -> Optional[datetime]:
     return datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None)
 
 
-async def _build_live_features() -> Optional[dict]:
+async def _build_live_features(*, refresh_candles=True, settlement_bias_override=None, fetch_live_book=True) -> Optional[dict]:
     """Compute the exact FEATURE_COLUMNS set for the currently open window, for live inference."""
     market = await kalshi_poll.get_current_market()
     if not market:
@@ -82,7 +82,8 @@ async def _build_live_features() -> Optional[dict]:
     total_window = max((close_time - open_time).total_seconds(), 1.0)
     elapsed_fraction = 1.0 - seconds_remaining / total_window
 
-    await candles_mod.ensure_recent_candles(60, timedelta(minutes=VOL_WINDOW_MINUTES + 10))
+    if refresh_candles:
+        await candles_mod.ensure_recent_candles(60, timedelta(minutes=VOL_WINDOW_MINUTES + 10))
     candles_1m = candles_mod.get_cached_candles(60, timedelta(minutes=VOL_WINDOW_MINUTES + 10))
     if len(candles_1m) < MIN_VOL_SAMPLES + 1:
         return None
@@ -169,7 +170,8 @@ async def _build_live_features() -> Optional[dict]:
     hour_sin = math.sin(2 * math.pi * hour_frac / 24.0)
     hour_cos = math.cos(2 * math.pi * hour_frac / 24.0)
 
-    settlement_bias = await get_live_settlement_bias()
+    settlement_bias = (await get_live_settlement_bias() if settlement_bias_override is None
+                       else settlement_bias_override)
     if settlement_bias is None:
         return None  # not enough recent settlement history yet -- same drop-row behavior as any other insufficient-history feature
 
@@ -190,7 +192,7 @@ async def _build_live_features() -> Optional[dict]:
     yes_mid = (yes_bid + yes_ask) / 2
 
     try:
-        ladders = await orderbook.get_ask_ladders(ticker)
+        ladders = await orderbook.get_ask_ladders(ticker) if fetch_live_book else {"yes_asks": [], "no_asks": []}
         live_best_yes_ask = ladders["yes_asks"][0][0] if ladders["yes_asks"] else None
         live_best_no_ask = ladders["no_asks"][0][0] if ladders["no_asks"] else None
     except Exception as e:

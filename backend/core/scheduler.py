@@ -505,6 +505,22 @@ async def btc_history_refresh_job():
         logger.exception("Full traceback for BTC history refresh error")
 
 
+async def btc_live_forecast_job():
+    from backend.btcmarket.live_forecast import refresh_forecast
+    await refresh_forecast()
+
+
+async def btc_live_learned_job():
+    from backend.btcmarket.live_forecast import refresh_learned
+    await refresh_learned()
+
+
+async def btc_first_minute_job():
+    from backend.api.btc_routes import kalshi_training, kalshi_prediction
+    await kalshi_training()
+    await kalshi_prediction()
+
+
 async def btc_paper_signal_job():
     """Check the current KXBTC15M window against the trained model; journal a simulated trade if there's a real edge."""
     if not settings.BTC_MARKET_ENABLED or not settings.BTC_PAPER_TRADING_ENABLED:
@@ -857,6 +873,13 @@ def start_scheduler():
         )
 
     if settings.BTC_MARKET_ENABLED:
+        for job, seconds, job_id in (
+            (btc_live_forecast_job, 5, "btc_live_forecast"),
+            (btc_live_learned_job, 15, "btc_live_learned"),
+            (btc_first_minute_job, 10, "btc_first_minute"),
+        ):
+            scheduler.add_job(job, IntervalTrigger(seconds=seconds), id=job_id,
+                              replace_existing=True, max_instances=1, coalesce=True)
         scheduler.add_job(
             btc_poll_job,
             IntervalTrigger(seconds=settings.KXBTC_POLL_INTERVAL_SECONDS),
