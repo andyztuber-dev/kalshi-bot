@@ -435,3 +435,18 @@ select option {
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #6599ff; outline-offset: 2px; }
 .stat-value { font-size: clamp(1.25rem, 4vw, 1.85rem); }
 @media (prefers-reduced-motion: reduce) { .live-dot, .scan-line::after, .marker-dot, .cursor-blink::after { animation: none; } }
+
+/* BTC analysis terminal */
+.btc-terminal {background:#0b111b!important; color:#e7edf6; font-size:14px; min-width:0; color-scheme:dark;}
+.btc-terminal-grid {display:grid;grid-template-columns:minmax(0,1fr) minmax(270px,330px);gap:12px;padding:12px;align-items:start;}
+.btc-terminal-chart,.btc-terminal-side {min-width:0;background:#101722;border:1px solid #263344;border-radius:12px;overflow:hidden;}
+.btc-terminal-side section {background:#101722!important;}
+.btc-spot {display:flex;flex-direction:column;gap:8px;padding:18px;border-bottom:1px solid #263344;}
+.btc-spot span,.btc-spot small {color:#a0aec0;font-size:12px;}
+.btc-spot strong {font-size:clamp(25px,4vw,36px);font-variant-numeric:tabular-nums;}
+.btc-terminal-details {margin:12px;padding:12px;border:1px solid #344359;border-radius:10px;background:#101722;}
+.btc-terminal summary {cursor:pointer;font-weight:600;padding:6px;}
+.btc-terminal button,.btc-terminal select {color:#e7edf6;background:#182333;border:1px solid #344359;border-radius:6px;padding:6px 9px;min-height:32px;}
+.btc-terminal button.bg-\\[\\#2962ff\\] {background:#2962ff;}
+.btc-terminal table {font-size:12px;}
+@media(max-width:760px){.btc-terminal-grid{grid-template-columns:minmax(0,1fr);padding:8px;gap:8px}.btc-terminal-side{grid-row:1}.btc-terminal-chart{grid-row:2}.btc-terminal .btc-spot{padding:12px}.btc-terminal-side section{padding:12px}.btc-terminal details{max-width:100%;overflow:auto}.btc-terminal .text-xs{font-size:12px;line-height:1.5}}
