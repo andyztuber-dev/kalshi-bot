@@ -6,11 +6,11 @@ import { dedupeByTime } from '../utils/dedupeByTime'
 
 const PATTERN_COLORS: Record<string, string> = {
   'Doji': '#787b86',
-  'Hammer': '#26a69a',
-  'Inverted Hammer': '#26a69a',
-  'Shooting Star': '#ef5350',
-  'Bullish Engulfing': '#26a69a',
-  'Bearish Engulfing': '#ef5350',
+  'Hammer': '#26d6a0',
+  'Inverted Hammer': '#26d6a0',
+  'Shooting Star': '#f05263',
+  'Bullish Engulfing': '#26d6a0',
+  'Bearish Engulfing': '#f05263',
 }
 
 export function BtcCandlestickChart({ candles, showPatterns = true, viewKey, targetPrice, targetLabel = 'Target' }: {
@@ -27,23 +27,23 @@ export function BtcCandlestickChart({ candles, showPatterns = true, viewKey, tar
     if (!containerRef.current) return
 
     const chart = createChart(containerRef.current, {
-      layout: { background: { color: '#101419' }, textColor: '#cbd5e1', fontFamily: "-apple-system, 'Trebuchet MS', Roboto, Ubuntu, sans-serif", fontSize: 11 },
-      grid: { vertLines: { color: '#26323d' }, horzLines: { color: '#26323d' } },
+      layout: { background: { color: '#101722' }, textColor: '#cbd5e1', fontFamily: "-apple-system, 'Trebuchet MS', Roboto, Ubuntu, sans-serif", fontSize: 12 },
+      grid: { vertLines: { color: '#202c3b' }, horzLines: { color: '#202c3b' } },
       crosshair: { mode: CrosshairMode.Normal, vertLine: { color: '#9598a1', labelBackgroundColor: '#131722' }, horzLine: { color: '#9598a1', labelBackgroundColor: '#131722' } },
       rightPriceScale: { borderColor: '#334155' },
-      timeScale: { borderColor: '#334155', timeVisible: true, secondsVisible: false },
+      timeScale: { borderColor: '#334155', timeVisible: true, secondsVisible: false, rightOffset: 5 },
       autoSize: true,
     })
 
     const candleSeries = chart.addCandlestickSeries({
-      upColor: '#26a69a',
-      downColor: '#ef5350',
+      upColor: '#26d6a0',
+      downColor: '#f05263',
       borderVisible: false,
-      wickUpColor: '#26a69a',
-      wickDownColor: '#ef5350',
+      wickUpColor: '#26d6a0',
+      wickDownColor: '#f05263',
       priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
     })
-    candleSeries.priceScale().applyOptions({ scaleMargins: { top: 0.05, bottom: 0.25 } })
+    candleSeries.priceScale().applyOptions({ scaleMargins: { top: 0.10, bottom: 0.24 } })
 
     const volumeSeries = chart.addHistogramSeries({
       priceFormat: { type: 'volume' },
@@ -70,7 +70,13 @@ export function BtcCandlestickChart({ candles, showPatterns = true, viewKey, tar
 
   useEffect(() => {
     if (!candleSeriesRef.current || !volumeSeriesRef.current || !chartRef.current) return
-    if (candles.length === 0) return
+    if (candles.length === 0) {
+      candleSeriesRef.current.setData([])
+      volumeSeriesRef.current.setData([])
+      candleSeriesRef.current.setMarkers([])
+      hasFitRef.current = false
+      return
+    }
 
     const deduped = dedupeByTime(candles)
 
@@ -84,7 +90,7 @@ export function BtcCandlestickChart({ candles, showPatterns = true, viewKey, tar
       deduped.map(c => ({
         time: c.time as Time,
         value: c.volume,
-        color: c.close >= c.open ? 'rgba(38,166,154,0.4)' : 'rgba(239,83,80,0.4)',
+        color: c.close >= c.open ? 'rgba(38,214,160,0.32)' : 'rgba(240,82,99,0.32)',
       }))
     )
 
@@ -108,7 +114,7 @@ export function BtcCandlestickChart({ candles, showPatterns = true, viewKey, tar
       chartRef.current.timeScale().fitContent()
       hasFitRef.current = true
     }
-  }, [candles, showPatterns])
+  }, [candles, showPatterns, viewKey])
 
   useEffect(() => {
     if (!candleSeriesRef.current) return
@@ -119,7 +125,7 @@ export function BtcCandlestickChart({ candles, showPatterns = true, viewKey, tar
     if (targetPrice) {
       targetLineRef.current = candleSeriesRef.current.createPriceLine({
         price: targetPrice,
-        color: '#ff9800',
+        color: '#eeb54c',
         lineWidth: 1,
         lineStyle: 2,
         axisLabelVisible: true,
