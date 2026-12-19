@@ -638,3 +638,30 @@ async def math_signal():
             db.rollback()
             return db.execute(select(_math_log.c.response).where(_math_log.c.ticker==ticker)).scalar_one()
     return response
+
+
+@router.get("/math-history")
+async def math_history():
+    """Evaluate frozen signals against completed Coinbase candles, never retroactively predict."""
+    _math_log.create(engine, checkfirst=True)
+    rows = await asyncio.to_thread(candles_mod.get_cached_candles, 60, timedelta(days=30))
+    now = time.time()
+    prices = {r["time"]+60:r["close"] for r in rows if r["time"]+60<=now and r["volume"]>0}
+    with SessionLocal() as db:
+        records = db.execute(select(_math_log).order_by(_math_log.c.ticker.desc())).mappings().all()
+        history = []
+        counts = dict(correct=0,incorrect=0,neutral=0,pending=0)
+        for row in records:
+            p = dict(row["response"])
+            outcome = p.get("outcome","pending")
+            if outcome=="pending":
+                a,b=prices.get(p["reference_time"]),prices.get(p["due"])
+                if a is not None and b is not None:
+                    actual="SUBE" if b>a else "BAJA"
+                    outcome="neutral" if p["direction"]=="NEUTRAL" else "correct" if p["direction"]==actual else "incorrect"
+                    p.update(outcome=outcome,reference_price=a,final_price=b,actual=actual)
+                    db.execute(update(_math_log).where(_math_log.c.ticker==row["ticker"]).values(response=p))
+            counts[outcome]+=1
+            history.append(p)
+        db.commit()
+    return {"total":len(history),**counts,"history":history[:50]}
