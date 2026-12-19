@@ -36,9 +36,12 @@ class KalshiClient:
         if self._private_key is not None:
             return self._private_key
         key_path = settings.KALSHI_PRIVATE_KEY_PATH
-        if not key_path:
-            raise ValueError("KALSHI_PRIVATE_KEY_PATH not configured")
-        pem_data = Path(key_path).expanduser().read_bytes()
+        if settings.KALSHI_PRIVATE_KEY_PEM:
+            pem_data = settings.KALSHI_PRIVATE_KEY_PEM.replace("\\n", "\n").encode("utf-8")
+        elif key_path:
+            pem_data = Path(key_path).expanduser().read_bytes()
+        else:
+            raise ValueError("Kalshi private key not configured")
         self._private_key = serialization.load_pem_private_key(pem_data, password=None)
         return self._private_key
 
@@ -56,7 +59,7 @@ class KalshiClient:
             message.encode("utf-8"),
             padding.PSS(
                 mgf=padding.MGF1(hashes.SHA256()),
-                salt_length=padding.PSS.MAX_LENGTH,
+                salt_length=padding.PSS.DIGEST_LENGTH,
             ),
             hashes.SHA256(),
         )
@@ -217,4 +220,4 @@ class KalshiClient:
 
 
 def kalshi_credentials_present() -> bool:
-    return bool(settings.KALSHI_API_KEY_ID and settings.KALSHI_PRIVATE_KEY_PATH)
+    return bool(settings.KALSHI_API_KEY_ID and (settings.KALSHI_PRIVATE_KEY_PEM or settings.KALSHI_PRIVATE_KEY_PATH))
