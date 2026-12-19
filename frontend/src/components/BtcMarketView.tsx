@@ -309,7 +309,7 @@ export function BtcMarketView() {
   const { data: hybrid, isError: hybridError } = useQuery({
     queryKey: ['btc-hybrid'],
     queryFn: async () => {
-      const response = await fetch('/api/btc/hybrid')
+      const response = await fetch('/api/btc/kalshi-prediction')
       if (!response.ok) throw new Error('Hybrid unavailable')
       return response.json()
     },
@@ -323,7 +323,7 @@ export function BtcMarketView() {
       <MarketHeader price={candles?.[candles.length - 1]?.close} priceTime={candles?.[candles.length - 1]?.time} />
       <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 p-4">
         <div className="text-sm font-bold text-white">
-          MODELO HIBRIDO IA - BTC 15M
+          MODELO HIBRIDO IA - KALSHI BTC 15M
         </div>
         <div className="text-xs text-neutral-400">
           XGBoost + LightGBM + Regresion logistica
@@ -354,9 +354,9 @@ export function BtcMarketView() {
               Muestras: {hybrid.validation.samples}
             </div>
             <div className="mt-2 text-xs text-yellow-400">
-              Experimental - Simulacion. Direccion de Coinbase,
-              no resultado oficial de Kalshi.
-              Sin ventaja predictiva demostrada.
+              Modelo experimental entrenado con contratos de Kalshi.
+Prediccion YES/NO del contrato vigente.
+Sin ventaja predictiva demostrada.
             </div>
           </>
         ) : (
