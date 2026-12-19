@@ -10,7 +10,8 @@ snapshot live under `V5_HOME` (default `/data/coinbase-v5` on Railway).
 
 - Each new UTC quarter hour has a 60 s issue deadline. Use only completed BTC-USD
   candles, with the last close exactly on the boundary. At least the most recent
-  241 consecutive minutes must be present. A missed signal is never reconstructed.
+  241 consecutive minutes must be present for primary V5. A missed signal is
+  never reconstructed.
 - The published Coinbase hybrid is read after saving V5. Pair only the same time,
   horizon and reference price. Resolve both against the Coinbase minute candle
   ending at 900 s. Ties count as down. Missing or mismatched baselines are counted
@@ -46,7 +47,7 @@ Use a temporary V5_HOME and an isolated test database for local integration chec
 - The fixed hybrid and V5 read BTC-USD only. If Advanced Trade misses a required
   minute, Coinbase Exchange can supply that exact bar. The data check rejects
   open, off-grid, non-finite, invalid OHLC and zero-volume bars. A genuine halt
-  stays a gap. No interpolation, shifted reference, Kalshi price or new model.
+  stays a gap. Neither forecast interpolates prices or shifts the reference.
 - The coverage object on /api/v5/status is a minute-by-minute data check,
   independent of the forecast deadline. The hybrid needs the last 60 minutes,
   V5 the last 241. Times are conditional on uninterrupted data and round up to
@@ -59,5 +60,26 @@ Use a temporary V5_HOME and an isolated test database for local integration chec
 - The direction audit prefers fixed observations, keeping legacy rolling
   observations separate. The 500-pair inclusion rules are unchanged.
 
+## Experimental 60-minute fallback
+
+- When 60 to 240 consecutive BTC-USD minutes are available at a quarter hour,
+  a separately trained CatBoost and LightGBM pair can issue an experimental
+  direction in the opening minute. It uses a 60-minute feature window for
+  the same 15-minute horizon. A second check allows late primary data to
+  arrive. Once either model issues a direction the window is locked.
+- The primary has priority at 241 or more minutes. Below 60 neither issues
+  a direction. The fallback shares the freshness limit, exact settlement
+  time and strict candle checks. It never consumes the published hybrid,
+  Kalshi or order book estimates.
+- Up to 30 days of examples are used. Each example needs 60 consecutive
+  minutes of inputs followed by 15 complete minutes for the label. The
+  displayed seven-day historical check uses a separate fit on earlier data
+  with an embargo at the split. It does not establish a profitable edge.
+- `recovery_calls` holds fallback records. The status API exposes them under
+  `recovery` with their own live direction, recent history and running counts.
+  They never enter primary pairs, primary confidence or DeepLOB training.
+  The worker issues no orders.
+
 Run the full test suite with an isolated database, including
-`test_coinbase_recovery.py`, `test_rolling_direction.py` and `test_v5.py`.
+`test_coinbase_recovery.py`, `test_rolling_direction.py`, `test_v5.py` and
+`test_v5_recovery.py`.

@@ -62,6 +62,8 @@ def status(response: Response):
         return {"status":"starting","server_at":now,"simulation":True}
     fresh = 0<=now-current["updated"]<=20
     current.update(status="ok" if fresh else "stale",server_at=now)
-    if not fresh or (current["live"] and not current["live"]["start"]<=now<current["live"]["end"]):
-        current["live"] = None
+    for section in (current,current.get("recovery",{})):
+        live = section.get("live")
+        if live and (not fresh or not live["start"]<=now<live["end"]):
+            section["live"] = None
     return current

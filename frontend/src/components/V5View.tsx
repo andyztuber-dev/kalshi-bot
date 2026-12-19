@@ -11,6 +11,8 @@ type Live = Result & { regime:number, momentum:number, cat_vote:Side, light_vote
   group:'disagree'|'close'|'clear',
   evidence:{n:number,hits:number,level:'positive'|'uncertain'|'collecting',low?:number,high?:number} }
 type Score = {hits:number,n:number,base_hits:number,up:number,down:number,up_hits:number,down_hits:number}
+type Short = Omit<Result,'directions'|'number'> & {direction:Side, cat:Side, light:Side, trained:number}
+type ShortHistory = {live:Short|null,history:Short[],n:number,hits:number,pending:number,no_close:number}
 type Dashboard = {
   server_at:number, updated:number, status:'ok'|'starting'|'stale', first:number,
   training:string,training_n?:number,annual:string,annual_n?:number,depth:string,
@@ -19,6 +21,7 @@ type Dashboard = {
   live:Live|null,history:Result[],stats:Record<Model,Score>,issues:string[],
   v5_only:number,base_only:number
   coverage?:Coverage,no_close?:number
+  recovery?:ShortHistory,hour_model?:string,hour_validation?:{n:number,hits:number}|null
 }
 const names:Record<Model,string> = {base:'Híbrido actual',v5:'V5',cat:'CatBoost',mix:'30 y 365 días',depth:'DeepLOB'}
 const models = Object.keys(names) as Model[]
@@ -35,6 +38,40 @@ const get = async ():Promise<Dashboard> => {
 }
 function Signal({value}:{value?:Side|null}) {
   return <span className={value==='SUBE'?'rise':value==='BAJA'?'fall':'muted'}>{value==='SUBE'?'↑ SUBE':value==='BAJA'?'↓ BAJA':'—'}</span>
+}
+function Backup({d,live,coverage,now,next,waiting}:{
+  d:Dashboard,live:Short|null,coverage:Coverage|null,now:number,next:number,waiting:boolean
+}){
+  const n=coverage?.consecutive??0
+  const eta=coverage&&n?Math.max(next,Math.ceil((coverage.through+Math.max(0,60-n)*60)/900)*900):null
+  const test=d.hour_validation
+  return <article className="v5backup">
+    <div className="between"><h2>V5 de respaldo · Experimental</h2>
+      {live&&<b>{fmt(Math.max(0,Math.ceil(live.end-now)))}</b>}</div>
+    {live?<><div className="v5big"><Signal value={live.direction}/></div>
+      <p>{clock(live.start)} – {clock(live.end)} · Referencia {dollars.format(live.reference)}</p>
+      <p>Fijada a las {clock(live.made,true)} con 60 minutos de Coinbase. Se mantiene hasta el cierre.</p>
+      <div className="between"><span>CatBoost del respaldo</span><Signal value={live.cat}/></div>
+      <div className="between"><span>LightGBM del respaldo</span><Signal value={live.light}/></div></>:
+      <><strong>{d.hour_model!=='ready'?'Preparando el respaldo':waiting&&n>=59?'Comprobando el cierre de Coinbase':
+        eta?'Primer cálculo posible a las '+clock(eta):'En espera de datos de Coinbase'}</strong>
+      <p>{Math.min(60,n)} / 60 minutos consecutivos. Si los datos llegan a tiempo, se fija una dirección para los siguientes 15 minutos.</p></>}
+    <p className="warn">Solo simulación · Sin ventaja demostrada.</p>
+    {test&&<p>Prueba histórica de 7 días · {test.hits} / {test.n} aciertos ({percent(test.hits,test.n)}).</p>}
+    <p>El respaldo se evalúa por separado y queda fuera de la comparación principal.</p>
+  </article>
+}
+function BackupHistory({data}:{data:ShortHistory}){
+  return <article><details>
+    <summary>Historial del respaldo · {data.n?data.hits+' / '+data.n+' aciertos ('+percent(data.hits,data.n)+')':'Sin cierres confirmados'}</summary>
+    <p>{data.pending} pendientes · {data.no_close} sin cierre confirmado · Hasta 16 intervalos recientes</p>
+    <div className="v5table"><table><thead><tr><th>Inicio local</th><th>Respaldo</th><th>Resultado</th><th>Referencia</th><th>Cierre</th></tr></thead>
+      <tbody>{data.history.map(h=><tr key={h.start}>
+        <td>{new Date(h.start*1000).toLocaleDateString('es',{month:'short',day:'numeric'})} · {clock(h.start)}</td>
+        <td><Signal value={h.direction}/></td>
+        <td>{h.actual?<Signal value={h.actual}/>:h.no_close?'Sin cierre confirmado':'Pendiente'}</td>
+        <td>{dollars.format(h.reference)}</td><td>{h.final==null?'—':dollars.format(h.final)}</td></tr>)}</tbody></table></div>
+  </details></article>
 }
 function Confidence({live}:{live:Live}) {
   const e=live.evidence
@@ -56,13 +93,15 @@ export default function V5View(){
   const now=d.server_at+Math.max(0,tick-dataUpdatedAt)/1000
   const stale=isError||d.status!=='ok'||now-d.updated>25
   const live=!stale&&d.live&&d.live.start<=now&&d.live.end>now?d.live:null
+  const short=d.recovery?.live
+  const backup=!stale&&!live&&short&&short.start<=now&&short.end>now?short:null
   const start=Math.floor(now/900)*900
   const next=Math.max(start+900,d.first)
   const waiting=!stale&&now>=d.first&&now-start<60
   const coverage=stale?null:recentCoverage(d,now)
   const recovering=coverage && coverage.consecutive<coverage.v5_need
   const ready=d.training==='ready'||d.training==='refresh'
-  const status=stale?'Datos atrasados':recovering?'En recuperación':!coverage?'Verificando datos':ready?'En seguimiento':'Preparando datos'
+  const status=stale?'Datos atrasados':backup?'Respaldo activo':recovering?'En recuperación':!coverage?'Verificando datos':ready?'En seguimiento':'Preparando datos'
   const bookStatus=d.depth==='trial'?'En prueba independiente':d.depth==='training'?'Entrenando':d.depth==='validation'?'Sin mejora en validación':'Recopilando profundidad'
   const issues:Record<string,string>={signal:'señal',training:'entrenamiento',annual:'historial anual',book:'libro de órdenes',
     results:'cierres',baseline:'híbrido actual',depth:'DeepLOB',status:'estado',coverage:'velas de Coinbase'}
@@ -70,16 +109,18 @@ export default function V5View(){
     <div className="v5head"><div><small>COINBASE · BTC/USD · 15 MIN</small><h1>Comparación V5</h1></div>
       <span className={'v5pill '+(stale||!coverage||recovering?'warn':'')}>{status}</span></div>
     {d.issues.length>0&&<p role="status" className="warn">Reintentando la conexión para {d.issues.map(k=>issues[k]||k).join(', ')}.</p>}
+    {d.recovery&&!live&&(backup||recovering)&&<Backup d={d} live={backup} coverage={coverage} now={now} next={next} waiting={waiting}/>}
+    {d.recovery&&d.recovery.history.length>0&&<BackupHistory data={d.recovery}/>}
     <div className="v5grid">
       <article>
-        <div className="between"><h2>Predicción fija</h2><b>{stale||(!live&&(recovering||!coverage||!ready))?'—':fmt(Math.max(0,Math.ceil((live?.end??next)-now)))}</b></div>
+        <div className="between"><h2>V5 principal · Predicción fija</h2><b>{stale||(!live&&(recovering||!coverage||!ready))?'—':fmt(Math.max(0,Math.ceil((live?.end??next)-now)))}</b></div>
         {live?<><div className="v5big"><Signal value={live.directions.v5}/></div>
           <p>{clock(live.start)} – {clock(live.end)} · {dollars.format(live.reference)}</p>
           <div className="between"><span>CatBoost del V5</span><Signal value={live.cat_vote}/></div>
           <div className="between"><span>LightGBM del V5</span><Signal value={live.light_vote}/></div>
           <p>Volatilidad {live.regime>0?'alta':live.regime<0?'baja':'normal'} · {Math.abs(live.momentum)<.5?'Movimiento lateral':live.momentum>0?'Impulso alcista':'Impulso bajista'}</p>
           <p>Guardada a las {clock(live.made,true)} · Se conserva hasta el cierre.</p></>:
-          <><strong>{stale?'Sin conexión reciente':recovering?'V5 sin señal vigente':!coverage?'Verificando Coinbase':!ready?'Preparando el modelo':waiting?'Comprobando la vela cerrada':'Esperando el próximo intervalo'}</strong>
+          <><strong>{stale?'Sin conexión reciente':recovering?'V5 principal en recuperación':!coverage?'Verificando Coinbase':!ready?'Preparando el modelo':waiting?'Comprobando la vela cerrada':'Esperando el próximo intervalo'}</strong>
           {recovering?<Recovery data={coverage} now={now}/>:
             <p>{stale?'Se oculta cualquier señal caducada.':!coverage||!ready?'Revisión automática en curso.':waiting?'El cálculo solo se admite en el primer minuto.':'Próximo cálculo a las '+clock(next)}</p>}
           <p>Solo datos de Coinbase. Las señales omitidas no se reconstruyen.</p></>}
@@ -89,7 +130,7 @@ export default function V5View(){
         <progress value={d.pairs} max={d.goal} aria-label="Intervalos comparables resueltos"/>
         <strong>{d.completed?'Primer corte completado':'Comparando el híbrido y el V5'}</strong>
         <p>Solo cuentan los cierres con la misma hora y referencia inicial. Al llegar a {d.goal} se conserva la comparación y ningún modelo se sustituye automáticamente.</p>
-        <div className="v5numbers">{[[d.pending,'Pendientes'],[d.missing,'Sin señal V5'],[d.unmatched,'Sin pareja']].map(([v,k])=>
+        <div className="v5numbers">{[[d.pending,'Pendientes'],[d.missing,'Sin V5 principal'],[d.unmatched,'Sin pareja']].map(([v,k])=>
           <div key={k}><b>{v}</b><span>{k}</span></div>)}</div>
         {!!d.no_close&&<p className="warn">En revisión por falta de cierre · {d.no_close}. Solo los intervalos con cierre confirmado cuentan para el porcentaje.</p>}
       </article>

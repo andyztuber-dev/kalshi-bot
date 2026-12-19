@@ -11,7 +11,7 @@ from sqlalchemy import create_engine
 
 from backend.btcmarket import coinbase_windows as windows
 from . import ROOT, STEP, BOOK_TARGET
-from . import coinbase, depth, journal, models
+from . import coinbase, depth, journal, models, recovery
 from .models import DAY
 
 log = logging.getLogger("coinbase.v5")
@@ -34,9 +34,10 @@ def training_cutoff(rows, end):
 class Experiment:
     def __init__(self,db,source,client):
         self.db,self.source,self.client = db,source,client
-        self.models = self.annual = self.net = None
+        self.models = self.annual = self.net = self.hour = None
         self.books = deque(maxlen=80)
-        self.state = {"training":"loading","annual":"loading","depth":"collecting"}
+        self.state = {"training":"loading","annual":"loading","depth":"collecting",
+                      "hour_model":"loading"}
         self.errors = {}
         self.next_check = {}
         self.first = db.execute("SELECT first FROM experiment").fetchone()[0]
@@ -79,13 +80,22 @@ class Experiment:
         if len(rows)<32000 or cutoff is None:
             self.state["training"] = "history"
             return 90
-        if self.models is not None and self.models.asof == cutoff:
-            self.state["training"] = "ready"
-            return 900
-        fitted = await asyncio.to_thread(models.train,rows,cutoff)
-        self.models = fitted
-        self.state.update(training="ready",trained=cutoff,training_n=fitted.samples)
-        log.info("V5 fitted on %s completed BTC-USD periods",fitted.samples)
+        if self.models is None or self.models.asof != cutoff:
+            fitted = await asyncio.to_thread(models.train,rows,cutoff)
+            self.models = fitted
+            self.state.update(trained=cutoff,training_n=fitted.samples)
+            log.info("V5 fitted on %s completed BTC-USD periods",fitted.samples)
+        self.state["training"] = "ready"
+        # Secondary training cannot replace or prevent use of a fitted primary.
+        if self.hour is None or self.hour.asof != cutoff:
+            try:
+                self.hour = await asyncio.to_thread(recovery.HourModel,rows,cutoff)
+                self.state.update(hour_model="ready",hour_validation=self.hour.validation)
+            except Exception:
+                self.hour = None
+                self.state.update(hour_model="unavailable",hour_validation=None)
+                log.exception("V5 recovery training unavailable")
+                return 900
         # Daily, well away from the first-minute issue deadline.
         if now-cutoff >= STEP:
             return 900
@@ -142,7 +152,8 @@ class Experiment:
         now = time.time()
         t = boundary(now)
         if (t<self.first or now>=t+60 or
-                self.db.execute("SELECT 1 FROM calls WHERE t=?",(t,)).fetchone()):
+                self.db.execute("""SELECT 1 FROM calls WHERE t=?
+                    UNION ALL SELECT 1 FROM recovery_calls WHERE t=?""",(t,t)).fetchone()):
             return max(1,min(10,t+STEP+1-now))
         if self.models is None or now<t+2:
             return 1
@@ -151,6 +162,14 @@ class Experiment:
         recent = await self.observe(t)
         n = windows.streak(recent,t)
         if n < windows.V5_BARS:
+            if n >= recovery.MINUTES and self.hour is not None:
+                # Give a late primary bar one more chance to arrive before fixing
+                # a different model for the entire interval.
+                if now < t+6:
+                    return 3
+                data = await asyncio.to_thread(self.hour.predict,recent[-recovery.MINUTES:],t)
+                if journal.save_recovery(self.db,t,time.time(),data):
+                    log.info("V5 recovery window stored %s",t)
             return 15 if n else 3
         cached = await asyncio.to_thread(journal.read_candles,self.source,t-2*DAY,t-300*60)
         candles = cached+recent
@@ -187,7 +206,9 @@ class Experiment:
     async def settle(self):
         now = time.time()
         due = [r["t"] for r in self.db.execute(
-            "SELECT t FROM calls WHERE final IS NULL AND t+900+10<=? ORDER BY t DESC",(now,))
+            """SELECT t FROM (SELECT t FROM calls WHERE final IS NULL
+               UNION ALL SELECT t FROM recovery_calls WHERE final IS NULL)
+               WHERE t+900+10<=? ORDER BY t DESC""",(now,))
                if self.next_check.get(r["t"],0)<=now][:4]
         if not due:
             return min(15,max(2,boundary(now)+STEP+11-now))

@@ -22,6 +22,10 @@ def init(path, now):
             made REAL NOT NULL CHECK(made>=t AND made<t+60),
             data TEXT NOT NULL, book BLOB, base REAL,
             final REAL, checked REAL, paired INTEGER UNIQUE);
+        CREATE TABLE IF NOT EXISTS recovery_calls(
+            t INTEGER PRIMARY KEY CHECK(t % 900=0),
+            made REAL NOT NULL CHECK(made>=t AND made<t+60),
+            data TEXT NOT NULL, final REAL, checked REAL);
         CREATE TABLE IF NOT EXISTS quarters(t INTEGER PRIMARY KEY,
             o REAL, h REAL, l REAL, c REAL, v REAL);
     """)
@@ -67,10 +71,48 @@ def save(db,t,made,data,book=None):
         return False
     if "v5" not in data or any(not 0<=data[k]<=1 for k in NAMES if k in data):
         return False
+    if db.execute("SELECT 1 FROM recovery_calls WHERE t=?",(t,)).fetchone():
+        return False
     with db:
         row = db.execute("INSERT INTO calls(t,made,data,book) VALUES(?,?,?,?) ON CONFLICT(t) DO NOTHING",
                          (t,made,json.dumps(data,allow_nan=False),book))
         return row.rowcount==1
+
+
+def save_recovery(db,t,made,data):
+    if (t%STEP or not t<=made<t+60 or not data["trained"]<=t<=data["trained"]+2*86400 or
+            not math.isfinite(data["reference"]) or data["reference"]<=0 or
+            any(data[key] not in ("SUBE","BAJA") for key in ("direction","cat","light"))):
+        return False
+    with db:
+        result = db.execute("""INSERT INTO recovery_calls(t,made,data)
+            SELECT ?,?,? WHERE ?>=(SELECT first FROM experiment)
+            AND NOT EXISTS (SELECT 1 FROM calls WHERE t=?) ON CONFLICT(t) DO NOTHING""",
+            (t,made,json.dumps(data,allow_nan=False),t,t))
+        return result.rowcount==1
+
+
+def recovery_summary(db,now):
+    # No calls from this table may contribute to the 500 primary pairs, training
+    # labels, agreement confidence, or order book experiment.
+    summary = {"hits":0,"n":0,"pending":0,"no_close":0,"live":None,"history":[]}
+    for r in db.execute("SELECT * FROM recovery_calls ORDER BY t DESC"):
+        t = r["t"]
+        data = json.loads(r["data"])
+        actual = outcome(data,r["final"]) if r["final"] is not None else None
+        overdue = actual is None and now>=t+STEP+CLOSE_GRACE
+        if actual is None:
+            summary["no_close" if overdue else "pending"] += 1
+        else:
+            summary["n"] += 1
+            summary["hits"] += int(data["direction"]==actual)
+        if len(summary["history"])<16:
+            entry = dict(data,start=t,end=t+STEP,made=r["made"],actual=actual,
+                         final=r["final"],no_close=overdue)
+            summary["history"].append(entry)
+            if t<=r["made"]<=now<t+STEP:
+                summary["live"]=entry
+    return summary
 
 
 def check_base(payload,t,reference):
@@ -110,6 +152,7 @@ def settle(db,t,price,now):
     with db:
         db.execute("UPDATE calls SET final=?, checked=? WHERE t=? AND final IS NULL",(price,now,t))
         pair(db,t)
+        db.execute("UPDATE recovery_calls SET final=?, checked=? WHERE t=? AND final IS NULL",(price,now,t))
 
 
 def summarize(db,now):
@@ -166,6 +209,7 @@ def summarize(db,now):
             recent.append(item)
     eligible = max(0,(current-first)//STEP + int(now-current>=60 or live is not None))
     return dict(simulation=True,source="Coinbase BTC-USD", first=first, goal=GOAL,
+                recovery=recovery_summary(db,now),
                 pairs=min(GOAL,paired), completed=paired>=GOAL, pending=pending, no_close=no_close,
                 missing=max(0,eligible-total), unmatched=unmatched, total=total,
                 book_count=books,book_target=BOOK_TARGET, live=live, history=recent,
