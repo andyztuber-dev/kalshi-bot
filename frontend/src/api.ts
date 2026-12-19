@@ -121,6 +121,7 @@ export type HybridPrediction = {
   prediction?: { up: number; down: number }
   validation?: HybridValidation
   method?: string
+  market_midpoint?: number
   hybrid_prediction?: { up: number; down: number }
   due?: number
   contracts?: number

@@ -384,6 +384,7 @@ export function BtcMarketView() {
                 </div>
               </div>
             </div>
+            {hybrid.market_midpoint !== undefined && hybrid.method!=='market_reference' && <div className="text-xs text-neutral-400 mt-2">Referencia del mercado: YES {(hybrid.market_midpoint*100).toFixed(2)}% · NO {((1-hybrid.market_midpoint)*100).toFixed(2)}%</div>}
             {hybrid.hybrid_prediction && hybrid.method==='market_reference' && <div className="text-xs text-neutral-400 mt-2">Modelo IA experimental: YES {hybrid.hybrid_prediction.up}% · NO {hybrid.hybrid_prediction.down}%</div>}
             <ValidationMetrics model={hybrid}/>
             <div className="text-xs text-neutral-400">Contrato: {hybrid.ticker} · Cierre: {new Date((hybrid.due??0)*1000).toLocaleTimeString()} · Strike: {usd(hybrid.reference_price)}</div>
