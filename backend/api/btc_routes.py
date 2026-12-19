@@ -452,3 +452,20 @@ async def _compute_kalshi_prediction():
     except Exception:
         logging.exception("Kalshi experimental prediction failed")
         return {"status": "error"}
+
+
+@router.get("/research-report")
+async def research_report():
+    """Read an offline benchmark artifact only; never train or submit orders on request."""
+    import json
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[1] / "btcmarket/artifacts/research_report_v1.json"
+    if not path.exists():
+        return {"status": "pending", "simulation": True}
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        if report.get("status") != "research_only" or report.get("simulation") is not True:
+            return {"status": "invalid_report", "simulation": True}
+        return report
+    except (OSError, ValueError):
+        return {"status": "invalid_report", "simulation": True}

@@ -149,3 +149,34 @@ export async function fetchPredictionHistory(source: 'kalshi' | 'coinbase'): Pro
   const { data } = await api.get<PredictionHistory>(source === 'kalshi' ? '/btc/kalshi-prediction-history' : '/btc/hybrid-history')
   return data
 }
+
+export type ResearchMetric = {
+  accuracy: number
+  brier: number
+  log_loss: number
+  samples: number
+  simulated_at_ask: {net_pnl: number; net_roi: number | null; hypothetical_contracts: number}
+  simulated_stress_2c: {net_pnl: number; net_roi: number | null}
+}
+type ResearchMinute = {
+  status: string
+  train: number
+  validation: number
+  test: number
+  selected_on_validation?: string
+  selected_beats_market_test?: boolean
+  test_metrics?: Record<string, ResearchMetric>
+}
+export type ResearchReport = {
+  status: string
+  generated_at?: string
+  requested_contracts?: number
+  observed_contracts?: number
+  depth_available?: boolean
+  coinbase_context_available?: boolean
+  variants?: Record<string, Record<string, ResearchMinute>>
+}
+export async function fetchResearchReport(): Promise<ResearchReport> {
+  const {data} = await api.get<ResearchReport>('/btc/research-report')
+  return data
+}

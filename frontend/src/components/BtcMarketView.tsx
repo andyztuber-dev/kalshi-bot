@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { fetchBtcCandles, fetchBtcMarket, fetchBtcHistory, fetchKalshiCandles, fetchHybridPrediction, fetchPredictionHistory, type HybridPrediction, type BtcInterval, type BtcLookback } from '../api'
+import { fetchBtcCandles, fetchBtcMarket, fetchBtcHistory, fetchKalshiCandles, fetchHybridPrediction, fetchPredictionHistory, fetchResearchReport, type HybridPrediction, type BtcInterval, type BtcLookback } from '../api'
 
 import { BtcCandlestickChart } from './BtcCandlestickChart'
 import { BtcProbabilityChart } from './BtcProbabilityChart'
@@ -302,6 +302,34 @@ function ValidationMetrics({model}: {model: HybridPrediction}) {
   </div>
 }
 
+function ResearchComparison() {
+  const {data,isError}=useQuery({queryKey:['btc-research-report'],queryFn:fetchResearchReport,refetchInterval:300000,retry:false})
+  const [minute,setMinute]=useState('1')
+  const [variant,setVariant]=useState('kalshi_candles')
+  const result=data?.variants?.[variant]?.[minute]
+  return <section className="mt-4 border-t border-neutral-800 pt-3 space-y-2">
+    <div className="font-bold text-sm">Comparación de modelos · investigación offline</div>
+    {isError || data?.status!=='research_only' ? <div className="text-xs text-neutral-400">Informe {isError?'no disponible':'pendiente de evaluación'}.</div>:<>
+      <div className="text-xs text-neutral-400">{data.observed_contracts} contratos de {data.requested_contracts} solicitados · {data.generated_at ? new Date(data.generated_at).toLocaleString() : ''}</div>
+      <div className="text-xs text-neutral-400">Profundidad histórica: {data.depth_available?'disponible':'no disponible en esta evaluación'} · Coinbase: {data.coinbase_context_available?'disponible':'no disponible en esta evaluación'}</div>
+      <div className="flex flex-wrap gap-2 items-center text-xs">
+        <label>Datos: <select className="bg-neutral-900 border border-neutral-700 p-1 rounded" value={variant} onChange={e=>setVariant(e.target.value)}>{Object.keys(data.variants??{}).map(k=><option key={k} value={k}>{({kalshi_candles:'Velas Kalshi',observed_depth:'Profundidad observada',coinbase_context:'Contexto Coinbase',combined_context:'Profundidad + Coinbase'} as Record<string,string>)[k]??k}</option>)}</select></label>
+        {['1','5','10'].map(m=><button key={m} className={'px-2 py-1 border rounded '+(minute===m?'border-green-400':'border-neutral-700')} onClick={()=>setMinute(m)}>Minuto {m}</button>)}
+      </div>
+      {result?.status==='evaluated' && result.test_metrics ? <>
+        <div className="text-xs text-neutral-300">Seleccionado en validación: {result.selected_on_validation} · Prueba: {result.test} · {result.selected_beats_market_test?'Superó la referencia en Brier en esta prueba':'No superó la referencia en Brier'}</div>
+        <div className="overflow-x-auto">
+          <table className="text-xs w-full text-left whitespace-nowrap">
+            <thead className="text-neutral-400"><tr><th className="pr-3">Modelo</th><th className="pr-3">Aciertos</th><th className="pr-3">Brier ↓</th><th className="pr-3">Sim. neta</th><th>Estrés +2¢</th></tr></thead>
+            <tbody>{Object.entries(result.test_metrics).sort((a,b)=>a[1].brier-b[1].brier).map(([name,m])=><tr key={name} className="border-t border-neutral-800"><td className="py-2 pr-3">{name==='MarketReference'?'Mercado':name}</td><td>{(100*m.accuracy).toFixed(1)}%</td><td>{m.brier.toFixed(4)}</td><td>{usd(m.simulated_at_ask.net_pnl)}</td><td>{usd(m.simulated_stress_2c.net_pnl)}</td></tr>)}</tbody>
+          </table>
+        </div>
+        <div className="text-xs text-neutral-400">Resultados retrospectivos de un contrato hipotético por observación, con costes estimados. No incluyen garantía de ejecución, ni son pronósticos vigentes o instrucciones para apostar.</div>
+      </>:<div className="text-xs text-neutral-400">Muestra insuficiente para comparar con estos datos.</div>}
+    </>}
+  </section>
+}
+
 function CoinbaseHybrid() {
   const {data,isError}=useQuery({queryKey:['coinbase-hybrid'],queryFn:()=>fetchHybridPrediction('coinbase'),refetchInterval:60000,retry:false})
   const current=data?.status==='ok' && data.prediction && (data.due??0)>Date.now()/1000
@@ -401,6 +429,7 @@ export function BtcMarketView() {
         <HybridChart target={marketData?.market?.floor_strike} />
         <HybridHistory source="kalshi" />
         <CoinbaseHybrid />
+        <ResearchComparison />
         {(() => {
   const p = Array.from(
     new Map((candles ?? [])
