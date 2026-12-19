@@ -11,7 +11,7 @@ from sqlalchemy import create_engine
 
 from backend.btcmarket import coinbase_windows as windows
 from . import ROOT, STEP, BOOK_TARGET
-from . import coinbase, depth, journal, models, recovery
+from . import coinbase, depth, journal, models, parallel, recovery
 from .models import DAY
 
 log = logging.getLogger("coinbase.v5")
@@ -35,6 +35,7 @@ class Experiment:
     def __init__(self,db,source,client):
         self.db,self.source,self.client = db,source,client
         self.models = self.annual = self.net = self.hour = None
+        self.trial = None
         self.books = deque(maxlen=80)
         self.state = {"training":"loading","annual":"loading","depth":"collecting",
                       "hour_model":"loading"}
@@ -45,6 +46,10 @@ class Experiment:
     def snapshot(self):
         now = time.time()
         data = journal.summarize(self.db,now)
+        try:
+            data["trials"] = parallel.summary(self.db,now,journal.side,journal.outcome)
+        except Exception:
+            log.exception("Optional comparison report unavailable")
         data.update(self.state,updated=now, issues=list(self.errors),
                     latest_book=self.books[-1][0] if self.books else None,
                     depth_samples=len(self.books))
@@ -86,6 +91,13 @@ class Experiment:
             self.state.update(trained=cutoff,training_n=fitted.samples)
             log.info("V5 fitted on %s completed BTC-USD periods",fitted.samples)
         self.state["training"] = "ready"
+        if self.trial is None or self.trial.asof != cutoff:
+            try:
+                self.trial = await asyncio.to_thread(parallel.train,rows,cutoff)
+                self.state.update(trial_model="ready",trial_samples=self.trial.samples)
+            except Exception:
+                self.state["trial_model"] = "unavailable"
+                log.exception("Parallel trial training unavailable")
         # Secondary training cannot replace or prevent use of a fitted primary.
         if self.hour is None or self.hour.asof != cutoff:
             try:
@@ -96,6 +108,8 @@ class Experiment:
                 self.state.update(hour_model="unavailable",hour_validation=None)
                 log.exception("V5 recovery training unavailable")
                 return 900
+        if self.state.get("trial_model")=="unavailable":
+            return 900
         # Daily, well away from the first-minute issue deadline.
         if now-cutoff >= STEP:
             return 900
@@ -190,6 +204,18 @@ class Experiment:
         data["evidence"] = journal.evidence(self.db,data,t)
         if journal.save(self.db,t,time.time(),data,book):
             log.info("V5 fixed window stored %s",t)
+            # The primary signal is already committed. Optional work never gates it.
+            trial = self.trial
+            if trial is not None:
+                try:
+                    ref = data["reference"]
+                    scores = await asyncio.to_thread(trial.predict,recent,t,ref)
+                    level = parallel.imbalance(book)
+                    if parallel.save(self.db,t,time.time(),trial.asof,ref,scores,level):
+                        parallel.combine(self.db,t,time.time())
+                        log.info("Parallel Coinbase scores fixed %s",t)
+                except Exception:
+                    log.exception("Optional Coinbase scores unavailable")
         return 3
 
     async def match(self):
@@ -202,8 +228,13 @@ class Experiment:
             payload = await asyncio.to_thread(journal.read_base,self.source,t)
             # Timestamp after I/O. An on-time original read late can still be
             # compared, but cannot create a retrospective blend.
-            if journal.attach(self.db,t,payload,observed_at=time.time()):
+            observed = time.time()
+            if journal.attach(self.db,t,payload,observed_at=observed):
                 log.info("V5 + Coinbase hybrid fixed window stored %s",t)
+                try:
+                    parallel.combine(self.db,t,observed)
+                except Exception:
+                    log.exception("Optional ensemble unavailable")
         return 4 if now%STEP<90 else min(90,max(2,boundary(now)+STEP+6-now))
 
     async def settle(self):

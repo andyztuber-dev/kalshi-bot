@@ -18,7 +18,14 @@ type Blend = {
   pending:number,no_close:number,missing:number,
   live:{start:number,end:number,made:number,reference:number,direction:Side,v5:Side,base:Side}|null
 }
+const trials={xgb:'XGBoost',pressure:'Presión por volumen',three:'3 motores',four:'4 motores',five:'5 con DeepLOB'}
+type TrialKey=keyof typeof trials
+type TrialCall = {start:number,end:number,reference:number,made:number,combined_at:number|null,
+  imbalance:number|null,actual:Side|null,directions:Partial<Record<TrialKey,Side>>}
+type TrialStats={n:number,hits:number,v5_hits:number,paired:number,paired_hits:number,base_hits:number,blend_hits:number}
+type Trials={stats:Record<TrialKey,TrialStats>,live:TrialCall|null,latest:TrialCall[]}
 type Dashboard = {
+  trials?:Trials,trial_model?:string,trial_samples?:number
   server_at:number, updated:number, status:'ok'|'starting'|'stale', first:number,
   training:string,training_n?:number,annual:string,annual_n?:number,depth:string,
   goal:number,pairs:number,pending:number,missing:number,unmatched:number,completed:boolean,
@@ -44,6 +51,51 @@ const get = async ():Promise<Dashboard> => {
 }
 function Signal({value}:{value?:Side|null}) {
   return <span className={value==='SUBE'?'rise':value==='BAJA'?'fall':'muted'}>{value==='SUBE'?'↑ SUBE':value==='BAJA'?'↓ BAJA':'—'}</span>
+}
+function TrialPanel({d,primary,now}:{d:Dashboard,primary:Live|null,now:number}){
+  const report=d.trials
+  if(!report)return null
+  const x=report.live
+  const call=x&&primary&&x.start===primary.start&&x.reference===primary.reference&&
+    x.made<=now&&now<x.end?x:null
+  const keys=Object.keys(trials) as TrialKey[]
+  const four=call?.directions.four
+  const five=call?.directions.five
+  const level=call?.imbalance
+  const status=d.trial_model==='unavailable'?'Entrenamiento pendiente':
+    d.trial_model!=='ready'?'Preparando datos':!primary?'Sin V5 principal vigente':
+    now%900<60?'Esperando señales':'Próximo cálculo · '+clock(primary.end)
+  return <article>
+    <div className="between"><h2>Prueba en paralelo · 15 min</h2><small>SIMULACIÓN</small></div>
+    <div className="between"><strong>4 motores</strong>{four?<Signal value={four}/>:<span>{status}</span>}</div>
+    {five&&<div className="between"><strong>5 motores con DeepLOB</strong><Signal value={five}/></div>}
+    {call?.combined_at&&<p>{clock(call.start)} – {clock(call.end)} · {dollars.format(call.reference)} · Fijada a las {clock(call.combined_at,true)}</p>}
+    <p>V5, híbrido, XGBoost y presión por volumen. Cada uno pesa un 25 %.</p>
+    <details><summary>Señales y aciertos por motor</summary>
+      <p>La prueba de 3 excluye la presión por volumen. La de 5 añade DeepLOB a los cuatro cuando supera la validación. Los pesos son iguales en cada prueba.</p>
+      <p>La presión se estima con precios y volumen de Coinbase. El desequilibrio del libro se mide aparte, antes del inicio.</p>
+      <p>Libro de órdenes · {level==null?'Sin muestra para este intervalo':percent(Math.abs(level),1)+' '+(level>0?'a favor de compras':level<0?'a favor de ventas':'en equilibrio')}</p>
+      <div className="v5table"><table><thead><tr><th>Prueba</th><th>Señal</th><th>Aciertos</th><th>Precisión</th><th>V5 en los mismos cierres</th></tr></thead>
+      <tbody>{keys.map(k=>{const s=report.stats[k];return <tr key={k}>
+        <td>{trials[k]}</td><td><Signal value={call?.directions[k]}/></td><td>{s.hits} / {s.n}</td>
+        <td>{percent(s.hits,s.n)}</td><td>{percent(s.v5_hits,s.n)}</td>
+      </tr>})}</tbody></table></div>
+      <h3>Comparación con el híbrido y la combinación 50/50</h3>
+      <p>Solo intervalos con las tres señales de cada fila y un cierre confirmado.</p>
+      <div className="v5table"><table><thead><tr><th>Prueba</th><th>Cierres</th><th>Precisión</th><th>Híbrido</th><th>50/50</th></tr></thead>
+      <tbody>{keys.map(k=>{const s=report.stats[k];return <tr key={k}>
+        <td>{trials[k]}</td><td>{s.paired}</td><td>{percent(s.paired_hits,s.paired)}</td>
+        <td>{percent(s.base_hits,s.paired)}</td><td>{percent(s.blend_hits,s.paired)}</td>
+      </tr>})}</tbody></table></div>
+      {report.latest.some(r=>r.end<=now)&&<div className="v5table"><table>
+        <thead><tr><th>Inicio local</th>{keys.map(k=><th key={k}>{trials[k]}</th>)}<th>Cierre</th></tr></thead>
+        <tbody>{report.latest.filter(r=>r.end<=now).map(r=><tr key={r.start}>
+          <td>{clock(r.start)}</td>{keys.map(k=><td key={k}><Signal value={r.directions[k]}/></td>)}
+          <td>{r.actual?<Signal value={r.actual}/>:'Sin confirmar'}</td>
+        </tr>)}</tbody>
+      </table></div>}
+    </details>
+  </article>
 }
 function BlendPanel({data,now,stale,backup,primary}:{
   data:Blend,now:number,stale:boolean,backup:boolean,primary:Live|null
@@ -161,6 +213,7 @@ export default function V5View(){
       </article>
       {d.blend&&<BlendPanel data={d.blend} now={now} stale={stale} backup={!!backup} primary={live}/>}
     </div>
+    <TrialPanel d={d} primary={live} now={now}/>
     {d.recovery&&d.recovery.history.length>0&&<BackupHistory data={d.recovery}/>}
     <article>
         <div className="between"><h2>Comparación original · V5 e híbrido</h2><b>{d.pairs} / {d.goal}</b></div>

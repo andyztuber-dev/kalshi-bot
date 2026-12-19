@@ -98,3 +98,26 @@ confirmed closes in `blend`. Missing forecasts and unconfirmed closes do
 not enter that denominator. This comparison runs independently of the
 original first 500 pairs, persists across restarts and issues no orders.
 See `tests/test_v5_blend.py` for migration, timing and scoring tests.
+
+## Additional prospective comparisons
+
+The primary is committed before any new inference. A separate XGBoost
+classifier uses price and volume features. A logistic classifier uses signed
+candle volume, volume-weighted close location and relative volume. This is
+a proxy for pressure. Resting bid/ask size imbalance is displayed separately
+when the 32 pre-open Coinbase snapshots pass validation. Neither classifier
+uses prediction-market quotes. Both train on completed BTC-USD examples
+from the latest 30 days with 241 consecutive input minutes and 15 label minutes.
+
+The new trials average scores with equal weight. Three combines primary V5,
+the original Coinbase hybrid and independent XGBoost. Four adds volume
+pressure. Five adds DeepLOB only after its existing validation gate and
+only with a valid current sequence. Missing components never cause a
+substitution. The opening deadline remains 60 seconds. No prior windows
+are filled in. These are fixed scores for direction, not probabilities
+of financial return. There is no order path or automatic promotion.
+
+GET /api/v5/status exposes trials.live, trials.latest and trials.stats.
+Each variant compares with V5 on its own confirmed closes. Hybrid and
+50/50 comparisons require the on-time common subset. The unmodified
+500-pair study retains its own counts. See tests/test_v5_parallel.py.

@@ -36,6 +36,8 @@ def init(path, now):
         CREATE TABLE IF NOT EXISTS quarters(t INTEGER PRIMARY KEY,
             o REAL, h REAL, l REAL, c REAL, v REAL);
     """)
+    from . import parallel
+    parallel.init(db)
     start = int(now//STEP)*STEP
     first = start if now-start<60 else start+STEP
     if not db.execute("SELECT first FROM experiment").fetchone():
