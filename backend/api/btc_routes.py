@@ -599,3 +599,42 @@ async def live_stream():
 async def forward_audit():
     from backend.btcmarket.forecast_audit import report
     return await asyncio.to_thread(report)
+
+
+_math_log = Table("btc_math_predictions", MetaData(),
+    Column("ticker", String, primary_key=True),
+    Column("response", JSON, nullable=False))
+
+@router.get("/math-signal")
+async def math_signal():
+    from backend.btcmarket.fast_stream import flow_at, formula_features
+    now = time.time()
+    start = int(now//900)*900
+    ticker = str(start)
+    _math_log.create(engine, checkfirst=True)
+    with SessionLocal() as db:
+        saved = db.execute(select(_math_log.c.response).where(_math_log.c.ticker==ticker)).scalar_one_or_none()
+        if saved is not None:
+            return saved
+    if now-start>=60:
+        return {"status":"waiting_next_period","reference_time":start}
+    f = formula_features(start)
+    flow = flow_at(start,300) or {}
+    buy,sell = f.get("hawkes_buy_kernel_30"),f.get("hawkes_sell_kernel_30")
+    values = {"CVD":flow.get("cvd"),"Microprecio":f.get("microprice_offset"),"OFI":f.get("ofi_sampled"),"Hawkes":buy-sell if buy is not None and sell is not None else None}
+    votes = {k: ("SUBE" if v>0 else "BAJA" if v<0 else "NEUTRAL") if v is not None else None for k,v in values.items()}
+    up=sum(v=="SUBE" for v in votes.values())
+    down=sum(v=="BAJA" for v in votes.values())
+    if up+down<3:
+        return {"status":"waiting_data","signals":votes,"reference_time":start}
+    response={"status":"ok","reference_time":start,"due":start+900,"signals":votes,"direction":"SUBE" if up>down else "BAJA" if down>up else "NEUTRAL","up_votes":up,"down_votes":down,"experimental":True}
+    if time.time()>=start+60:
+        return {"status":"waiting_next_period","reference_time":start}
+    with SessionLocal() as db:
+        try:
+            db.execute(_math_log.insert().values(ticker=ticker,response=response))
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            return db.execute(select(_math_log.c.response).where(_math_log.c.ticker==ticker)).scalar_one()
+    return response
