@@ -39,9 +39,39 @@ def accept_trade(message, now=None):
     except (KeyError, ValueError, TypeError):
         return
 
+def _covered(cutoff, seconds):
+    # Require consecutive trade IDs and recent observations at both boundaries.
+    rows = [r for r in trades if cutoff-seconds-10 <= r[0] < cutoff]
+    return bool(rows and rows[0][0] <= cutoff-seconds and rows[-1][0] >= cutoff-10
+                and all(b[2]==a[2]+1 for a,b in zip(rows,rows[1:])))
+
+async def recover_trades(session):
+    # Public REST history; merge only consecutive IDs, never invent missing trades.
+    recovered = {}
+    cursor = None
+    cutoff = time.time()-960
+    for _ in range(100):
+        params = {"limit":100}
+        if cursor: params["after"]=cursor
+        async with session.get("https://api.exchange.coinbase.com/products/BTC-USD/trades",params=params,timeout=aiohttp.ClientTimeout(total=8)) as resp:
+            resp.raise_for_status()
+            batch = await resp.json()
+            cursor = resp.headers.get("CB-AFTER")
+        if not batch: break
+        for r in batch:
+            t=datetime.fromisoformat(r["time"].replace("Z","+00:00")).timestamp()
+            q=float(r["size"])
+            if q>0 and math.isfinite(q) and r["side"] in ("buy","sell"):
+                recovered[int(r["trade_id"])]=(t,q if r["side"]=="sell" else -q,int(r["trade_id"]))
+        if min(r[0] for r in recovered.values())<=cutoff or not cursor: break
+        await asyncio.sleep(.15)
+    recovered.update({r[2]:r for r in trades})
+    trades.clear()
+    trades.extend(sorted(recovered.values(),key=lambda r:r[2])[-100000:])
+
 def flow_at(cutoff, seconds=60):
     rows = [q for t,q,_ in trades if cutoff-seconds <= t < cutoff]
-    if not rows or not trades or trades[0][0] > cutoff-seconds:
+    if not rows or not _covered(cutoff, seconds):
         return None
     volume = sum(abs(q) for q in rows)
     return {"cvd": sum(rows), "imbalance": sum(rows)/volume, "volume": volume, "trades": len(rows)}
@@ -61,7 +91,7 @@ def formula_features(cutoff):
             result["ofi_sampled"] = ofi
     # Exponential event kernels, candidate Hawkes inputs; not fitted intensities.
     events = [(t,q) for t,q,_ in trades if cutoff-300 <= t < cutoff]
-    if events and trades[0][0]<=cutoff-300:
+    if events and _covered(cutoff, 300):
         for tau in (5,30,60):
             result[f"hawkes_buy_kernel_{tau}"] = sum(math.exp(-(cutoff-t)/tau) for t,q in events if q>0)
             result[f"hawkes_sell_kernel_{tau}"] = sum(math.exp(-(cutoff-t)/tau) for t,q in events if q<0)
@@ -115,6 +145,18 @@ def accept_quote(message, ticker, now=None):
         return False
 
 
+async def _consume_coinbase(ws, recovery):
+    async for frame in ws:
+        if recovery.done() and not recovery.cancelled() and recovery.exception():
+            logger.warning("Coinbase trade recovery failed: %s", type(recovery.exception()).__name__)
+            recovery = asyncio.create_task(asyncio.sleep(0))
+        if frame.type == aiohttp.WSMsgType.TEXT:
+            message=frame.json()
+            accept_trade(message)
+            accept_spot(message)
+        elif frame.type == aiohttp.WSMsgType.ERROR:
+            break
+
 async def coinbase_loop():
     global spot
     delay = 1
@@ -123,21 +165,19 @@ async def coinbase_loop():
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=5, sock_connect=5)) as session:
                 async with session.ws_connect(COINBASE_WS, heartbeat=15, receive_timeout=10) as ws:
                     await ws.send_json({"type":"subscribe","product_ids":["BTC-USD"],"channels":["ticker","heartbeat","matches"]})
-                    async for frame in ws:
-                        if frame.type == aiohttp.WSMsgType.TEXT:
-                            message = frame.json()
-                            accept_trade(message)
-                            if accept_spot(message):
-                                delay = 1
-                        elif frame.type == aiohttp.WSMsgType.ERROR:
-                            break
+                    recovery = asyncio.create_task(recover_trades(session))
+                    try:
+                        await _consume_coinbase(ws, recovery)
+                        delay = 1
+                    finally:
+                        recovery.cancel()
+                        await asyncio.gather(recovery, return_exceptions=True)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             logger.warning("Coinbase stream disconnected (%s); REST fallback", type(exc).__name__)
         finally:
             spot = None
-            trades.clear()
             quotes.clear()
         await asyncio.sleep(delay)
         delay = min(delay*2,30)
