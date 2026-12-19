@@ -258,3 +258,62 @@ async def kalshi_data_check():
         ),
         "simulation": True
     }
+import asyncio
+
+_kalshi_training_task = None
+_kalshi_training_state = {"status": "not_started"}
+_kalshi_trained_model = None
+
+
+async def run_kalshi_training():
+    global _kalshi_training_state
+    global _kalshi_trained_model
+
+    from backend.btcmarket.hybrid_model import (
+        build_kalshi_dataset,
+        train_kalshi_model
+    )
+
+    try:
+        _kalshi_training_state = {
+            "status": "downloading"
+        }
+
+        dataset = await build_kalshi_dataset(200)
+
+        _kalshi_training_state = {
+            "status": "training",
+            "contracts": len(dataset)
+        }
+
+        _kalshi_trained_model = await asyncio.to_thread(
+            train_kalshi_model, dataset
+        )
+
+        models, weights, report = _kalshi_trained_model
+
+        _kalshi_training_state = {
+            "status": "ready",
+            "source": "kalshi",
+            "contracts": len(dataset),
+            "validation": report,
+            "simulation": True
+        }
+
+    except Exception as exc:
+        _kalshi_training_state = {
+            "status": "error",
+            "message": str(exc)
+        }
+
+
+@router.get("/kalshi-training")
+async def kalshi_training():
+    global _kalshi_training_task
+
+    if _kalshi_training_task is None:
+        _kalshi_training_task = asyncio.create_task(
+            run_kalshi_training()
+        )
+
+    return _kalshi_training_state
