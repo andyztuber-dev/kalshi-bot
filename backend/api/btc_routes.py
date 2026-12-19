@@ -627,7 +627,7 @@ async def math_signal():
     down=sum(v=="BAJA" for v in votes.values())
     if up+down<3:
         return {"status":"waiting_data","signals":votes,"reference_time":start}
-    response={"status":"ok","reference_time":start,"due":start+900,"signals":votes,"direction":"SUBE" if up>down else "BAJA" if down>up else "NEUTRAL","up_votes":up,"down_votes":down,"experimental":True}
+    response={"status":"ok","reference_time":start,"due":start+900,"signals":votes,"direction":"SUBE" if up>down else "BAJA" if down>up else "NEUTRAL","up_votes":up,"down_votes":down,"experimental":True,"raw_features":values,"flow":flow,"formula_features":f}
     if time.time()>=start+60:
         return {"status":"waiting_next_period","reference_time":start}
     with SessionLocal() as db:
