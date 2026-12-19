@@ -148,14 +148,10 @@ async def get_hybrid():
         try:
             from backend.btcmarket import hybrid_model
 
-            market = await kalshi_poll.get_current_market()
-
-            if not market or not market.get("ticker"):
-                return {"status": "waiting_market"}
-
-            ticker = market["ticker"]
+            # Rolling BTC direction, independent of the rotating Kalshi contract.
             now = time.time()
-
+            reference = int(now // 60) * 60
+            ticker = f"BTCUSD-15M-{reference}"
             saved = _saved_hybrid(ticker)
             if saved is not None:
                 return saved
@@ -194,16 +190,13 @@ async def get_hybrid():
 
             now = time.time()
 
-            closed = [
-                c for c in rows
-                if c["time"] + 60 <= now
-                and c["volume"] > 0
-            ]
+            closed = sorted(
+                (c for c in rows if c["time"] + 60 <= reference and c["volume"] > 0),
+                key=lambda c: c["time"]
+            )
 
-            if (
-                len(closed) < 60
-                or now - closed[-1]["time"] > 180
-            ):
+            # Never relabel an old candle as a fresh 15-minute prediction.
+            if len(closed) < 60 or closed[-1]["time"] + 60 != reference or now-reference >= 60:
                 return {"status": "waiting_data"}
 
             result = await asyncio.to_thread(
@@ -216,22 +209,28 @@ async def get_hybrid():
             if result is None:
                 return {"status": "waiting_features"}
 
+            generated_at = time.time()
+            if generated_at >= reference + 60:
+                return {"status": "waiting_data"}
+
             response = {
                 "status": "ok",
                 "ticker": ticker,
                 "prediction": result,
                 "validation": report,
                 "reference_price": closed[-1]["close"],
-                "generated_at": now,
-                "reference_time": closed[-1]["time"] + 60,
+                "generated_at": generated_at,
+                "reference_time": reference,
                 "due": closed[-1]["time"] + 960,
                 "horizon_seconds": 900,
                 "simulation": True,
                 "target": "coinbase_direction"
             }
 
-            _save_hybrid(response, response["due"])
-
+            try:
+                _save_hybrid(response, response["due"])
+            except IntegrityError:
+                return _saved_hybrid(ticker) or {"status": "waiting_data"}
             return response
 
         except Exception:

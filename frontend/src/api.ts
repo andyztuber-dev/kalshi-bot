@@ -126,6 +126,9 @@ export type HybridPrediction = {
   due?: number
   contracts?: number
   reference_price?: number
+  reference_time?: number
+  generated_at?: number
+  horizon_seconds?: number
 }
 export type PredictionHistory = {
   total: number

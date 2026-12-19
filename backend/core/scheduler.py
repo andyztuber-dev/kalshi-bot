@@ -525,6 +525,12 @@ async def btc_live_learned_job():
     await refresh_learned()
 
 
+async def btc_rolling_direction_job():
+    """Capture each new 15-minute Coinbase direction forecast; no orders."""
+    from backend.api.btc_routes import get_hybrid
+    await get_hybrid()
+
+
 async def btc_first_minute_job():
     from backend.api.btc_routes import kalshi_training, kalshi_prediction
     await kalshi_training()
@@ -889,6 +895,7 @@ def start_scheduler():
             (btc_audit_settle_job, 60, "btc_audit_settle"),
             (btc_live_learned_job, 15, "btc_live_learned"),
             (btc_first_minute_job, 10, "btc_first_minute"),
+            (btc_rolling_direction_job, 15, "btc_rolling_direction"),
         ):
             scheduler.add_job(job, IntervalTrigger(seconds=seconds), id=job_id,
                               replace_existing=True, max_instances=1, coalesce=True)
