@@ -4,6 +4,7 @@ import logging
 import math
 import time
 from datetime import datetime
+from collections import deque
 
 import aiohttp
 
@@ -14,9 +15,35 @@ logger = logging.getLogger(__name__)
 COINBASE_WS = "wss://ws-feed.exchange.coinbase.com"
 KALSHI_WS = "wss://external-api-ws.kalshi.com/trade-api/ws/v2"
 spot = None
+trades = deque(maxlen=100000)
 quote = None
 _tasks = []
 
+
+def accept_trade(message, now=None):
+    """Coinbase match side is maker side; invert for aggressor flow."""
+    now = time.time() if now is None else now
+    if message.get("type") != "match" or message.get("product_id") != "BTC-USD":
+        return
+    try:
+        stamp = datetime.fromisoformat(message["time"].replace("Z", "+00:00")).timestamp()
+        size = float(message["size"])
+        side = message["side"]
+        if side not in ("buy", "sell") or not math.isfinite(size) or size <= 0 or not -2 <= now-stamp <= 10:
+            return
+        trade_id = int(message["trade_id"])
+        if trades and trade_id <= trades[-1][2]:
+            return
+        trades.append((stamp, size if side == "sell" else -size, trade_id))
+    except (KeyError, ValueError, TypeError):
+        return
+
+def flow_at(cutoff, seconds=60):
+    rows = [q for t,q,_ in trades if cutoff-seconds <= t < cutoff]
+    if not rows or not trades or trades[0][0] > cutoff-seconds:
+        return None
+    volume = sum(abs(q) for q in rows)
+    return {"cvd": sum(rows), "imbalance": sum(rows)/volume, "volume": volume, "trades": len(rows)}
 
 def accept_spot(message, now=None):
     """Only genuine, recent BTC-USD trades; reject invalid/out-of-order messages."""
@@ -67,10 +94,12 @@ async def coinbase_loop():
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=5, sock_connect=5)) as session:
                 async with session.ws_connect(COINBASE_WS, heartbeat=15, receive_timeout=10) as ws:
-                    await ws.send_json({"type":"subscribe","product_ids":["BTC-USD"],"channels":["ticker","heartbeat"]})
+                    await ws.send_json({"type":"subscribe","product_ids":["BTC-USD"],"channels":["ticker","heartbeat","matches"]})
                     async for frame in ws:
                         if frame.type == aiohttp.WSMsgType.TEXT:
-                            if accept_spot(frame.json()):
+                            message = frame.json()
+                            accept_trade(message)
+                            if accept_spot(message):
                                 delay = 1
                         elif frame.type == aiohttp.WSMsgType.ERROR:
                             break
@@ -80,6 +109,7 @@ async def coinbase_loop():
             logger.warning("Coinbase stream disconnected (%s); REST fallback", type(exc).__name__)
         finally:
             spot = None
+            trades.clear()
         await asyncio.sleep(delay)
         delay = min(delay*2,30)
 
