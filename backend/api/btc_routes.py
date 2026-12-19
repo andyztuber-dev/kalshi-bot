@@ -140,6 +140,29 @@ async def hybrid_history():
 
 
 
+_hybrid_training_lock = asyncio.Lock()
+
+async def prepare_hybrid():
+    global _hybrid_model, _hybrid_trained_at
+    if _hybrid_training_lock.locked():
+        return
+    if _hybrid_model is not None and time.time()-_hybrid_trained_at < 86400:
+        return
+    async with _hybrid_training_lock:
+        try:
+            from backend.btcmarket import hybrid_model
+            cutoff = int(time.time() // 60)*60
+            rows = candles_mod.get_cached_candles(60, timedelta(days=30))
+            closed = sorted((c for c in rows if c["time"]+60<=cutoff and c["volume"]>0), key=lambda c:c["time"])
+            if len(closed)<6500:
+                return
+            trained = await asyncio.to_thread(hybrid_model.train_model, closed)
+            _hybrid_model = trained
+            _hybrid_trained_at = time.time()
+            logging.info("BTC hybrid background training ready: %s candles", len(closed))
+        except Exception:
+            logging.exception("BTC hybrid background training failed")
+
 @router.get("/hybrid")
 async def get_hybrid():
     global _hybrid_model, _hybrid_trained_at
@@ -158,29 +181,8 @@ async def get_hybrid():
             if now - reference >= 60:
                 return {"status": "waiting_data"}
 
-            if (
-                _hybrid_model is None
-                or now - _hybrid_trained_at > 86400
-            ):
-                rows = candles_mod.get_cached_candles(60, timedelta(days=30))
-
-                closed = [
-                    c for c in rows
-                    if c["time"] + 60 <= reference
-                    and c["volume"] > 0
-                ]
-
-                if len(closed) < 1200:
-                    return {
-                        "status": "waiting_history",
-                        "candles": len(closed)
-                    }
-
-                _hybrid_model = await asyncio.to_thread(
-                    hybrid_model.train_model, closed
-                )
-
-                _hybrid_trained_at = time.time()
+            if _hybrid_model is None:
+                return {"status": "waiting_history", "reason": "background_training_not_ready"}
 
             models, weights, report = _hybrid_model
 
