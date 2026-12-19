@@ -476,7 +476,7 @@ function StreamingLivePanels() {
   return <>
     <MarketHeader data={data} isError={failed} transport={connected?'stream (hasta 10 Hz)':'REST de respaldo'}/>
     <CoinbaseHybrid />
-    <LiveForecastPanel data={data} isError={failed}/>
+    <details style={{margin:12,padding:12,border:"1px solid #344359",borderRadius:10,background:"#101722"}}><summary>Contrato Kalshi y fuentes</summary><LiveForecastPanel data={data} isError={failed}/></details>
   </>
 }
 
@@ -536,6 +536,37 @@ export function BtcMarketView() {
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-y-auto bg-neutral-950 text-neutral-100" style={{ fontFamily: "-apple-system, 'Trebuchet MS', Roboto, Ubuntu, sans-serif" }}>
       <StreamingLivePanels />
+      <section style={{padding:12, minWidth:0}}><h2 style={{fontSize:18,fontWeight:700}}>Bitcoin / USD</h2>
+      {/* toolbar: TradingView-style filter row */}
+      <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 px-3 py-1.5 flex items-center gap-4 flex-wrap">
+        <div className="flex items-center gap-0.5 border border-neutral-800 rounded p-0.5">
+          {INTERVALS.map(i => (
+            <ToolbarButton key={i.key} active={interval === i.key} onClick={() => setInterval_(i.key)}>{i.label}</ToolbarButton>
+          ))}
+        </div>
+        <div className="flex items-center gap-0.5 border border-neutral-800 rounded p-0.5">
+          {LOOKBACKS.map(l => (
+            <ToolbarButton
+              key={l.key}
+              active={lookback === l.key}
+              onClick={() => { setLookback(l.key); setHistoryRange(l.key === '3d' ? '1w' : l.key) }}
+            >
+              {l.label}
+            </ToolbarButton>
+          ))}
+        </div>
+        <ToolbarButton active={showPatterns} onClick={() => setShowPatterns(v => !v)}>
+          Pattern markers
+        </ToolbarButton>
+        <div className="flex-1" />
+        <span className="text-[10px] text-[#9598a1]">
+          Pantalla en vivo por stream · Historial: consulta 15 s · {snapshots?.length ?? 0} puntos · {kalshiCandles?.length ?? 0} velas Kalshi
+        </span>
+      </div>
+
+
+<div style={{height:'clamp(340px, 52vh, 620px)',width:'100%'}}><BtcCandlestickChart candles={candles ?? []} showPatterns={showPatterns} viewKey={viewKey} targetPrice={marketData?.market?.floor_strike} targetLabel="Objetivo Kalshi" /></div></section>
+      <details style={{margin:12,padding:12,border:"1px solid #344359",borderRadius:10,background:"#101722"}}><summary>Indicadores, historial y validación</summary>
       <ForwardAuditPanel />
       <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 p-4">
         <div className="text-sm font-bold text-white">
@@ -665,33 +696,8 @@ export function BtcMarketView() {
   closeTime={marketData?.market?.close_time}
 />
 
-      {/* toolbar: TradingView-style filter row */}
-      <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 px-3 py-1.5 flex items-center gap-4 flex-wrap">
-        <div className="flex items-center gap-0.5 border border-neutral-800 rounded p-0.5">
-          {INTERVALS.map(i => (
-            <ToolbarButton key={i.key} active={interval === i.key} onClick={() => setInterval_(i.key)}>{i.label}</ToolbarButton>
-          ))}
-        </div>
-        <div className="flex items-center gap-0.5 border border-neutral-800 rounded p-0.5">
-          {LOOKBACKS.map(l => (
-            <ToolbarButton
-              key={l.key}
-              active={lookback === l.key}
-              onClick={() => { setLookback(l.key); setHistoryRange(l.key === '3d' ? '1w' : l.key) }}
-            >
-              {l.label}
-            </ToolbarButton>
-          ))}
-        </div>
-        <ToolbarButton active={showPatterns} onClick={() => setShowPatterns(v => !v)}>
-          Pattern markers
-        </ToolbarButton>
-        <div className="flex-1" />
-        <span className="text-[10px] text-[#9598a1]">
-          Pantalla en vivo por stream · Historial: consulta 15 s · {snapshots?.length ?? 0} puntos · {kalshiCandles?.length ?? 0} velas Kalshi
-        </span>
-      </div>
-
+      </details>
+      <details style={{margin:12,padding:12,border:"1px solid #344359",borderRadius:10,background:"#101722"}}><summary>Gráficas adicionales</summary>
       {/* 2x2 grid: all four charts share the same filters, theme, pattern markers, and view-state preservation */}
       <div className="shrink-0 grid grid-cols-1 md:grid-cols-2 auto-rows-[300px] overflow-y-auto">
         <div className="border-b border-r border-neutral-800 min-h-0">
@@ -730,7 +736,7 @@ export function BtcMarketView() {
           </ChartPanel>
         </div>
       </div>
+      </details>
     </div>
   )
 }
-
