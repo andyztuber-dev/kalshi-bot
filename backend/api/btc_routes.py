@@ -452,3 +452,32 @@ async def _compute_kalshi_prediction():
     except Exception:
         logging.exception("Kalshi experimental prediction failed")
         return {"status": "error"}
+
+
+@router.get("/research-report")
+async def research_report():
+    """Read an offline benchmark artifact only; never train or submit orders on request."""
+    import json
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[1] / "btcmarket/artifacts/research_report_v1.json"
+    if not path.exists():
+        return {"status": "pending", "simulation": True}
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        if report.get("status") != "research_only" or report.get("simulation") is not True:
+            return {"status": "invalid_report", "simulation": True}
+        return report
+    except (OSError, ValueError):
+        return {"status": "invalid_report", "simulation": True}
+
+
+@router.get("/live-feed")
+async def live_feed():
+    from backend.btcmarket.live_forecast import snapshot
+    data = snapshot()
+    market = data.get("market")
+    if market:
+        data["market"] = {**{k: market.get(k) for k in ("ticker","event_ticker","title","floor_strike","open_time","close_time","rules_primary")},
+                          **{k: float(market.get(k+"_dollars",0) or 0) for k in ("yes_bid","yes_ask","no_bid","no_ask")},
+                          "volume": float(market.get("volume_fp",0) or 0)}
+    return data

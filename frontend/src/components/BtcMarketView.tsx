@@ -1,11 +1,11 @@
 import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { fetchBtcCandles, fetchBtcMarket, fetchBtcHistory, fetchKalshiCandles, fetchHybridPrediction, fetchPredictionHistory, type HybridPrediction, type BtcInterval, type BtcLookback } from '../api'
+import { fetchBtcCandles, fetchLiveFeed, type LiveFeed, fetchBtcHistory, fetchKalshiCandles, fetchHybridPrediction, fetchPredictionHistory, fetchResearchReport, type HybridPrediction, type BtcInterval, type BtcLookback } from '../api'
 
 import { BtcCandlestickChart } from './BtcCandlestickChart'
 import { BtcProbabilityChart } from './BtcProbabilityChart'
 
-const POLL_MS = 1000 // 1Hz, per spec: orderbook, BTC price, and candles all refresh every second
+const POLL_MS = 15000 // heavy historical charts; lightweight live feed refreshes every second
 
 function usd(n: number | null | undefined, decimals = 2) {
   if (n === null || n === undefined) return '—'
@@ -39,38 +39,36 @@ function ToolbarButton({ active, onClick, children }: { active: boolean; onClick
 
 // ── header ────────────────────────────────────────────────────────────────────
 
-function MarketHeader({ price, priceTime }: { price?: number; priceTime?: number }) {
+function MarketHeader({ data, isError }: { data?: LiveFeed; isError: boolean }) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => { const id = window.setInterval(() => setNow(Date.now()), 250); return () => window.clearInterval(id) }, [])
-  const { data, dataUpdatedAt, isError } = useQuery({
-    queryKey: ['btc-market'],
-    queryFn: fetchBtcMarket,
-    refetchInterval: POLL_MS,
-  })
   const market = data?.market
 
   if (!market) {
     return (
       <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 px-4 py-2 text-[11px] text-[#787b86]">
-        No open KXBTC15M window right now
+        Sin mercado actualizado · esperando datos de Kalshi
       </div>
     )
   }
 
-  const age = Math.max(0, now - dataUpdatedAt)
-  const stale = isError || age > 5000 || Date.parse(market.close_time) <= now
+  const age = Math.max(0, now / 1000 - (data?.market_observed_at ?? 0))
+  const stale = isError || !data?.market_fresh || age > 15 || Date.parse(market.close_time) <= now
+  const spotFresh = !isError && data?.spot_fresh && now/1000-(data.spot_trade_at??0)<=12
+  const price = spotFresh ? data?.spot : null
+  const priceTime = spotFresh ? data?.spot_trade_at : null
   const quote = (n: number) => Number.isFinite(n) ? (n * 100).toFixed(1) + '¢' : '—'
   return (
     <section className="shrink-0 bg-neutral-950 p-4 border-b border-neutral-800 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div><div className="text-xs text-neutral-400">BITCOIN / USD · Coinbase</div><div className="text-3xl md:text-5xl font-bold tabular-nums">{usd(price)}</div><div className="text-xs text-neutral-400">{priceTime ? 'Vela: ' + new Date(priceTime * 1000).toLocaleTimeString() : 'Sin precio disponible'}</div></div>
+        <div><div className="text-xs text-neutral-400">BITCOIN / USD · Coinbase</div><div className="text-3xl md:text-5xl font-bold tabular-nums">{usd(price)}</div><div className="text-xs text-neutral-400">{priceTime ? 'Última operación: ' + new Date(priceTime * 1000).toLocaleTimeString() : 'Sin precio disponible'}</div></div>
         <div className="text-right"><div className="text-xs text-neutral-400">CIERRE DEL MERCADO</div><div className="text-3xl md:text-5xl font-bold tabular-nums">{timeRemaining(market.close_time)}</div><div className="text-xs text-neutral-400">Objetivo: {usd(market.floor_strike)}</div></div>
       </div>
       <div className="grid grid-cols-2 gap-3">
         <div className="rounded-xl border border-green-900 bg-green-950/30 p-3"><div className="text-green-400 font-semibold">YES · Precio de compra</div><div className="text-3xl text-green-400 font-bold tabular-nums">{stale ? '—' : quote(market.yes_ask)}</div><div className="text-xs text-neutral-400">Bid: {stale ? '—' : quote(market.yes_bid)}</div></div>
         <div className="rounded-xl border border-red-900 bg-red-950/30 p-3"><div className="text-red-400 font-semibold">NO · Precio de compra</div><div className="text-3xl text-red-400 font-bold tabular-nums">{stale ? '—' : quote(market.no_ask)}</div><div className="text-xs text-neutral-400">Bid: {stale ? '—' : quote(market.no_bid)}</div></div>
       </div>
-      <div className="flex flex-wrap gap-3 text-xs text-neutral-400"><span className={stale ? 'text-red-400' : 'text-green-400'}>{stale ? 'Datos desactualizados' : 'Respuesta recibida'} · {age} ms</span><span>{market.ticker}</span><span>Sin predicción validada · Cotizaciones, no pronósticos</span></div>
+      <div className="flex flex-wrap gap-3 text-xs text-neutral-400"><span className={stale ? 'text-red-400' : 'text-green-400'}>{stale ? 'Datos desactualizados' : 'Cotización recibida'} · {age.toFixed(1)} s</span><span>{market.ticker}</span><span>Cotizaciones de Kalshi · actualización según fuente</span></div>
       <div className="text-xs text-neutral-500">Simulación · Coinbase es una referencia; Kalshi liquida con BRTI.</div>
     </section>
   )
@@ -302,6 +300,34 @@ function ValidationMetrics({model}: {model: HybridPrediction}) {
   </div>
 }
 
+function ResearchComparison() {
+  const {data,isError}=useQuery({queryKey:['btc-research-report'],queryFn:fetchResearchReport,refetchInterval:300000,retry:false})
+  const [minute,setMinute]=useState('1')
+  const [variant,setVariant]=useState('kalshi_candles')
+  const result=data?.variants?.[variant]?.[minute]
+  return <section className="mt-4 border-t border-neutral-800 pt-3 space-y-2">
+    <div className="font-bold text-sm">Comparación de modelos · investigación offline</div>
+    {isError || data?.status!=='research_only' ? <div className="text-xs text-neutral-400">Informe {isError?'no disponible':'pendiente de evaluación'}.</div>:<>
+      <div className="text-xs text-neutral-400">{data.observed_contracts} contratos de {data.requested_contracts} solicitados · {data.generated_at ? new Date(data.generated_at).toLocaleString() : ''}</div>
+      <div className="text-xs text-neutral-400">Profundidad histórica: {data.depth_available?'disponible':'no disponible en esta evaluación'} · Coinbase: {data.coinbase_context_available?'disponible':'no disponible en esta evaluación'}</div>
+      <div className="flex flex-wrap gap-2 items-center text-xs">
+        <label>Datos: <select className="bg-neutral-900 border border-neutral-700 p-1 rounded" value={variant} onChange={e=>setVariant(e.target.value)}>{Object.keys(data.variants??{}).map(k=><option key={k} value={k}>{({kalshi_candles:'Velas Kalshi',observed_depth:'Profundidad observada',coinbase_context:'Contexto Coinbase',combined_context:'Profundidad + Coinbase'} as Record<string,string>)[k]??k}</option>)}</select></label>
+        {['1','5','10'].map(m=><button key={m} className={'px-2 py-1 border rounded '+(minute===m?'border-green-400':'border-neutral-700')} onClick={()=>setMinute(m)}>Minuto {m}</button>)}
+      </div>
+      {result?.status==='evaluated' && result.test_metrics ? <>
+        <div className="text-xs text-neutral-300">Seleccionado en validación: {result.selected_on_validation} · Prueba: {result.test} · {result.selected_beats_market_test?'Superó la referencia en Brier en esta prueba':'No superó la referencia en Brier'}</div>
+        <div className="overflow-x-auto">
+          <table className="text-xs w-full text-left whitespace-nowrap">
+            <thead className="text-neutral-400"><tr><th className="pr-3">Modelo</th><th className="pr-3">Aciertos</th><th className="pr-3">Brier ↓</th><th className="pr-3">Sim. neta</th><th>Estrés +2¢</th></tr></thead>
+            <tbody>{Object.entries(result.test_metrics).sort((a,b)=>a[1].brier-b[1].brier).map(([name,m])=><tr key={name} className="border-t border-neutral-800"><td className="py-2 pr-3">{name==='MarketReference'?'Mercado':name}</td><td>{(100*m.accuracy).toFixed(1)}%</td><td>{m.brier.toFixed(4)}</td><td>{usd(m.simulated_at_ask.net_pnl)}</td><td>{usd(m.simulated_stress_2c.net_pnl)}</td></tr>)}</tbody>
+          </table>
+        </div>
+        <div className="text-xs text-neutral-400">Resultados retrospectivos de un contrato hipotético por observación, con costes estimados. No incluyen garantía de ejecución, ni son pronósticos vigentes o instrucciones para apostar.</div>
+      </>:<div className="text-xs text-neutral-400">Muestra insuficiente para comparar con estos datos.</div>}
+    </>}
+  </section>
+}
+
 function CoinbaseHybrid() {
   const {data,isError}=useQuery({queryKey:['coinbase-hybrid'],queryFn:()=>fetchHybridPrediction('coinbase'),refetchInterval:60000,retry:false})
   const current=data?.status==='ok' && data.prediction && (data.due??0)>Date.now()/1000
@@ -313,6 +339,34 @@ function CoinbaseHybrid() {
     <p className="text-xs text-neutral-400">Objetivo diferente a la liquidación del contrato Kalshi; solo análisis experimental.</p>
     <HybridHistory source="coinbase"/>
   </div>
+}
+
+function LiveForecastPanel({data, isError}: {data?: LiveFeed; isError:boolean}) {
+  const [now,setNow] = useState(Date.now()/1000)
+  useEffect(()=>{const id=window.setInterval(()=>setNow(Date.now()/1000),1000);return()=>window.clearInterval(id)},[])
+  const base=data?.forecast
+  const active=!isError && data?.spot_fresh && data.market_fresh &&
+    now-(data.spot_trade_at??0)<=12 && now-(data.market_observed_at??0)<=15 &&
+    (data.close??0)>now
+  const forecast=active && base && base.ticker===data?.market?.ticker && now-base.generated_at<=15 ? base:null
+  const learned=active && data?.learned?.ticker===data?.market?.ticker &&
+    data?.learned && now-data.learned.generated_at<=25 ? data.learned:null
+  const pct=(n:number)=>(100*n).toFixed(1)+'%'
+  return <section className="shrink-0 border-b border-neutral-800 bg-neutral-950 p-4 space-y-3">
+    <div className="font-bold text-white">PRONÓSTICO CONTINUO · CIERRE DEL CONTRATO 15M</div>
+    <div className="text-xs text-neutral-400">Actualización objetivo: 5 s (modelo estadístico), 15 s (XGBoost). Estimaciones experimentales, no órdenes.</div>
+    {forecast ? <>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="rounded bg-green-950 p-3 text-green-400"><div>YES · GBM</div><div className="text-3xl font-bold">{pct(forecast.gbm_yes)}</div></div>
+        <div className="rounded bg-red-950 p-3 text-red-400"><div>NO · GBM</div><div className="text-3xl font-bold">{pct(1-forecast.gbm_yes)}</div></div>
+      </div>
+      <div className="text-xs text-neutral-300">Referencia del mercado (punto medio): YES {pct(forecast.market_yes)} · NO {pct(1-forecast.market_yes)} · Cálculo: {Math.max(0,now-forecast.generated_at).toFixed(0)} s</div>
+      <div className="text-xs text-neutral-400">GBM: distancia al strike, tiempo y volatilidad de velas cerradas. Coinbase es una aproximación del índice de liquidación.</div>
+    </> : <div className="text-yellow-400">Sin estimación vigente · esperando datos recientes e historial suficiente.</div>}
+    {learned ? <div className="rounded border border-neutral-700 p-3 text-sm">XGBoost calibrado experimental: YES {pct(learned.yes)} · NO {pct(1-learned.yes)} · hace {Math.max(0,now-learned.generated_at).toFixed(0)} s</div> :
+    <div className="text-xs text-neutral-400">XGBoost: esperando modelo entrenado e información suficiente.</div>}
+    <div className="text-xs text-yellow-400">No se ha demostrado ventaja estable frente al mercado. No garantiza resultados.</div>
+  </section>
 }
 
 export function BtcMarketView() {
@@ -340,10 +394,11 @@ export function BtcMarketView() {
     refetchInterval: POLL_MS,
   })
 
-  const { data: marketData } = useQuery({
-    queryKey: ['btc-market'],
-    queryFn: fetchBtcMarket,
-    refetchInterval: POLL_MS,
+  const { data: marketData, isError: liveError } = useQuery({
+    queryKey: ['btc-live-feed'],
+    queryFn: fetchLiveFeed,
+    refetchInterval: 1000,
+    retry: false,
   })
   const { data: hybrid, isError: hybridError } = useQuery({
     queryKey: ['btc-hybrid'],
@@ -355,10 +410,11 @@ export function BtcMarketView() {
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-y-auto bg-neutral-950 text-neutral-100" style={{ fontFamily: "-apple-system, 'Trebuchet MS', Roboto, Ubuntu, sans-serif" }}>
-      <MarketHeader price={candles?.[candles.length - 1]?.close} priceTime={candles?.[candles.length - 1]?.time} />
+      <MarketHeader data={marketData} isError={liveError} />
+      <LiveForecastPanel data={marketData} isError={liveError} />
       <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 p-4">
         <div className="text-sm font-bold text-white">
-          MODELO HIBRIDO IA - KALSHI BTC 15M
+          EXPERIMENTO FIJO · PRIMER MINUTO
         </div>
         <div className="text-xs text-neutral-400">
           XGBoost + LightGBM + Regresion logistica
@@ -389,7 +445,7 @@ export function BtcMarketView() {
             <ValidationMetrics model={hybrid}/>
             <div className="text-xs text-neutral-400">Contrato: {hybrid.ticker} · Cierre: {new Date((hybrid.due??0)*1000).toLocaleTimeString()} · Strike: {usd(hybrid.reference_price)}</div>
             <div className="mt-2 text-xs text-yellow-400">
-              Estimación del contrato vigente. Solo información: tú decides. Sin ventaja predictiva demostrada.
+              Pronóstico del primer minuto, conservado para evaluación. No es una actualización en vivo.
             </div>
           </>
         ) : (
@@ -401,6 +457,7 @@ export function BtcMarketView() {
         <HybridChart target={marketData?.market?.floor_strike} />
         <HybridHistory source="kalshi" />
         <CoinbaseHybrid />
+        <ResearchComparison />
         {(() => {
   const p = Array.from(
     new Map((candles ?? [])
@@ -409,6 +466,8 @@ export function BtcMarketView() {
   ).sort((a,b) => a.time-b.time)
 
   if (p.length < 50) return null
+  const intervalSeconds = {'1m':60,'5m':300,'15m':900,'1h':3600,'6h':21600,'1d':86400}[interval]
+  if (Date.now()/1000-p[p.length-1].time > intervalSeconds+120) return <div className="text-xs text-yellow-400 mt-4">Indicadores técnicos: historial desactualizado.</div>
 
   const prices = p.map(c => c.close)
   const last = prices[prices.length-1]
@@ -503,7 +562,7 @@ export function BtcMarketView() {
         </ToolbarButton>
         <div className="flex-1" />
         <span className="text-[10px] text-[#9598a1]">
-          Consultas cada 1 s · {snapshots?.length ?? 0} orderbook points · {kalshiCandles?.length ?? 0} Kalshi candles loaded
+          Precio y cotizaciones: consulta 1 s · Historial: consulta 15 s · {snapshots?.length ?? 0} puntos · {kalshiCandles?.length ?? 0} velas Kalshi
         </span>
       </div>
 

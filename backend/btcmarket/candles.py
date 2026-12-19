@@ -30,6 +30,12 @@ logger = logging.getLogger("trading_bot")
 # needed for get_trailing_average_price(), not just the original mom_5s/15s/30s
 # use case.
 _TICK_BUFFER: deque = deque(maxlen=95)
+_latest_trade_timestamp = None
+
+def get_latest_trade_timestamp():
+    """Exchange trade timestamp, not the HTTP response timestamp."""
+    return _latest_trade_timestamp
+
 
 # Kalshi settles KXBTC15M against a 60-second TWAP of CF Benchmarks' BRTI, not
 # an instantaneous price (see prior_findings.md Round 32/33) -- distance_log
@@ -307,11 +313,16 @@ async def poll_live_price() -> Optional[float]:
         resp = await client.get(f"{COINBASE_API}/products/{PRODUCT}/ticker")
         resp.raise_for_status()
         data = resp.json()
+    global _latest_trade_timestamp
     price = float(data.get("price", 0) or 0)
-    if price <= 0:
+    if not math.isfinite(price) or price <= 0:
         return None
 
     now = datetime.utcnow()
+    try:
+        _latest_trade_timestamp = datetime.fromisoformat(data["time"].replace("Z", "+00:00")).timestamp()
+    except (KeyError, ValueError, TypeError):
+        _latest_trade_timestamp = None
     _TICK_BUFFER.append((now, price))
     bucket = now.replace(second=0, microsecond=0)
 

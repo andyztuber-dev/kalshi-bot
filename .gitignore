@@ -65,3 +65,6 @@ whale_trades*.csv
 
 # Claude Code local settings
 .claude/
+
+# Local research downloads
+.research-cache/

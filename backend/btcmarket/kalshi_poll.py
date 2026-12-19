@@ -32,10 +32,16 @@ def _parse_kalshi_time(raw: Optional[str]) -> Optional[datetime]:
 _market_lock = asyncio.Lock()
 _market_cache = None
 _market_next = 0.0
+_market_observed_at = None
+
+def cached_market():
+    """Nonblocking snapshot; timestamp is the last successful upstream read."""
+    return _market_cache, _market_observed_at
+
 
 async def get_current_market() -> Optional[dict]:
     """Share a short-lived market cache across callers."""
-    global _market_cache, _market_next
+    global _market_cache, _market_next, _market_observed_at
     async with _market_lock:
         now = time.monotonic()
         if now >= _market_next:
@@ -44,8 +50,10 @@ async def get_current_market() -> Optional[dict]:
                 data = await _api.get_markets(series_ticker=settings.KXBTC15M_SERIES_TICKER, status="open")
                 markets = data.get("markets", [])
                 _market_cache = markets[0] if markets else None
+                _market_observed_at = time.time()
             except Exception:
                 _market_cache = None
+                _market_observed_at = None
                 _market_next = time.monotonic() + 60
                 logger.warning("Kalshi market fetch failed; cooling down", exc_info=True)
         if _market_cache:
