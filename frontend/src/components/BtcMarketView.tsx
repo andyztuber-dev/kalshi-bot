@@ -384,7 +384,7 @@ function CoinbaseHybrid() {
     </>:<div className="text-yellow-400">Esperando pronóstico actualizado del último minuto cerrado.</div>}
     {data?.validation&&<ValidationMetrics model={data}/>}
     <div className="text-xs text-neutral-400">Predice dirección de BTC-USD, no la liquidación del contrato Kalshi. No es una orden ni una garantía de acierto.</div>
-    <DirectionEvidence />
+    <details className="btc-terminal-details"><summary>Precisión y evidencia histórica</summary><DirectionEvidence /></details>
   </section>
 }
 
@@ -440,7 +440,7 @@ function LiveForecastPanel({data, isError}: {data?: LiveFeed; isError:boolean}) 
 }
 
 // Keep rapid updates isolated from the large historical chart component tree.
-function StreamingLivePanels() {
+function StreamingLivePanels({children}: {children: React.ReactNode}) {
   const [stream,setStream]=useState<LiveFeed>()
   const [connected,setConnected]=useState(false)
   useEffect(()=>{
@@ -474,8 +474,8 @@ function StreamingLivePanels() {
   const data=connected?stream:fallback.data
   const failed=!connected&&fallback.isError
   return <>
-    <MarketHeader data={data} isError={failed} transport={connected?'stream (hasta 10 Hz)':'REST de respaldo'}/>
-    <CoinbaseHybrid />
+    <div className="btc-terminal-grid"><main className="btc-terminal-chart">{children}</main><aside className="btc-terminal-side"><section className="btc-spot"><span>BTC / USD · Coinbase</span><strong>{!failed && data?.spot_fresh && Date.now()/1000-(data.spot_trade_at??0)<=12 ? usd(data.spot) : '—'}</strong><small>{connected?'Stream conectado':'REST de respaldo'} · Solo análisis</small></section><CoinbaseHybrid /></aside></div>
+    <details className="btc-terminal-details"><summary>Cotizaciones y cierre Kalshi</summary><MarketHeader data={data} isError={failed} transport={connected?'stream':'REST'}/></details>
     <details style={{margin:12,padding:12,border:"1px solid #344359",borderRadius:10,background:"#101722"}}><summary>Contrato Kalshi y fuentes</summary><LiveForecastPanel data={data} isError={failed}/></details>
   </>
 }
@@ -534,8 +534,8 @@ export function BtcMarketView() {
 
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-y-auto bg-neutral-950 text-neutral-100" style={{ fontFamily: "-apple-system, 'Trebuchet MS', Roboto, Ubuntu, sans-serif" }}>
-      <StreamingLivePanels />
+    <div className="btc-terminal flex-1 min-h-0 flex flex-col overflow-y-auto bg-neutral-950 text-neutral-100" style={{ fontFamily: "-apple-system, 'Trebuchet MS', Roboto, Ubuntu, sans-serif" }}>
+      <StreamingLivePanels>
       <section style={{padding:12, minWidth:0}}><h2 style={{fontSize:18,fontWeight:700}}>Bitcoin / USD</h2>
       {/* toolbar: TradingView-style filter row */}
       <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 px-3 py-1.5 flex items-center gap-4 flex-wrap">
@@ -566,6 +566,7 @@ export function BtcMarketView() {
 
 
 <div style={{height:'clamp(340px, 52vh, 620px)',width:'100%'}}><BtcCandlestickChart candles={candles ?? []} showPatterns={showPatterns} viewKey={viewKey} targetPrice={marketData?.market?.floor_strike} targetLabel="Objetivo Kalshi" /></div></section>
+      </StreamingLivePanels>
       <details style={{margin:12,padding:12,border:"1px solid #344359",borderRadius:10,background:"#101722"}}><summary>Indicadores, historial y validación</summary>
       <ForwardAuditPanel />
       <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 p-4">
