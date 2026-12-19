@@ -317,3 +317,99 @@ async def kalshi_training():
         )
 
     return _kalshi_training_state
+@router.get("/kalshi-prediction")
+async def kalshi_prediction():
+    from datetime import datetime
+    import time
+    import httpx
+    import pandas as pd
+    from backend.btcmarket.hybrid_model import (
+        KALSHI_API,
+        fetch_kalshi_candles,
+        kalshi_features
+    )
+
+    if _kalshi_trained_model is None:
+        await kalshi_training()
+        return _kalshi_training_state
+
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get(
+                f"{KALSHI_API}/markets",
+                params={
+                    "series_ticker": "KXBTC15M",
+                    "status": "open",
+                    "limit": 100
+                }
+            )
+            response.raise_for_status()
+            markets = response.json().get("markets", [])
+
+        now = time.time()
+
+        for market in markets:
+            start = datetime.fromisoformat(
+                market["open_time"].replace("Z", "+00:00")
+            ).timestamp()
+
+            end = datetime.fromisoformat(
+                market["close_time"].replace("Z", "+00:00")
+            ).timestamp()
+
+            if not start <= now < end:
+                continue
+
+            if end - start != 900:
+                continue
+
+            if now < start + 60:
+                return {"status": "waiting_first_candle"}
+
+            candles = await fetch_kalshi_candles(
+                market["ticker"], start, start + 60
+            )
+
+            for candle in candles:
+                if candle.get("end_period_ts") != start + 60:
+                    continue
+
+                features = kalshi_features(candle)
+
+                if features is None:
+                    continue
+
+                models, weights, report = _kalshi_trained_model
+
+                X = pd.DataFrame([features])
+
+                p = float(sum(
+                    w * m.predict_proba(X)[0, 1]
+                    for w, m in zip(weights, models)
+                ))
+
+                return {
+                    "status": "ok",
+                    "source": "kalshi",
+                    "ticker": market["ticker"],
+                    "prediction": {
+                        "up": round(p * 100, 2),
+                        "down": round((1-p) * 100, 2)
+                    },
+                    "validation": report,
+                    "close_time": market["close_time"],
+                    "reference_price": market.get("floor_strike"),
+                    "generated_at": time.time(),
+                    "simulation": True,
+                    "experimental": True
+                }
+
+            return {"status": "waiting_features"}
+
+        return {"status": "waiting_market"}
+
+    except Exception as exc:
+        return {
+            "status": "error",
+            "message": str(exc)
+        }
