@@ -528,6 +528,8 @@ async def btc_live_learned_job():
 async def btc_direction_backfill_job():
     from backend.btcmarket.candles import backfill_direction_history
     await backfill_direction_history()
+    from backend.btcmarket.candles import repair_training_history
+    await repair_training_history()
 
 
 async def btc_rolling_direction_settle_job():
@@ -540,6 +542,8 @@ async def btc_rolling_direction_job():
     """Capture each new 15-minute Coinbase direction forecast; no orders."""
     from backend.api.btc_routes import get_hybrid
     await get_hybrid()
+    from backend.api.btc_routes import hybrid_history
+    await hybrid_history()
 
 
 async def btc_first_minute_job():
