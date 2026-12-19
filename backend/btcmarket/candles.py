@@ -6,6 +6,7 @@ and so history survives even if Coinbase is briefly unavailable.
 Coinbase caps each request at 300 candles, so a month of hourly candles
 (~720) or a day of 1-minute candles (~1440) both need pagination.
 """
+import asyncio
 import logging
 import math
 from collections import deque
@@ -101,6 +102,7 @@ INTERVAL_SECONDS = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "6h": 21600, "1
 LOOKBACK_TIMEDELTA = {
     "1d": timedelta(days=1), "3d": timedelta(days=3),
     "1w": timedelta(days=7), "1m": timedelta(days=30),
+    "30d": timedelta(days=30),
 }
 
 
@@ -149,6 +151,7 @@ async def fetch_coinbase_candles(
         window_end = min(window_start + timedelta(seconds=max_span), end)
         try:
             all_candles.extend(await _fetch_coinbase_window(window_start, window_end, granularity_seconds))
+            await asyncio.sleep(0.15)
         except Exception as e:
             logger.warning(f"Coinbase candle fetch failed for {window_start}..{window_end}: {e}")
         window_start = window_end
@@ -377,3 +380,33 @@ async def backfill_direction_history():
                 return _upsert_candles(db,closed,60)
         return await asyncio.to_thread(save)
     return 0
+
+# Incremental historical repair, separate from the live forecast deadline.
+_history_lock = asyncio.Lock()
+
+async def repair_training_history():
+    if _history_lock.locked():
+        return
+    async with _history_lock:
+        end = int(datetime.now(timezone.utc).timestamp() // 60) * 60
+        start = end - 30 * 86400
+        rows = get_cached_candles(60, timedelta(days=31))
+        valid = {r["time"] for r in rows if r["volume"] > 0}
+        missing = [t for t in range(start, end, 60) if t not in valid]
+        if not missing:
+            return
+        # Bounded batches; retry missing candles on subsequent runs.
+        for first in missing[::300][:4]:
+            last = min(first + 300 * 60, end)
+            try:
+                data = await _fetch_coinbase_window(
+                    datetime.fromtimestamp(first, timezone.utc),
+                    datetime.fromtimestamp(last, timezone.utc), 60)
+                db = SessionLocal()
+                try:
+                    _upsert_candles(db, data, 60)
+                finally:
+                    db.close()
+            except Exception:
+                logger.exception("BTC historical repair failed")
+            await asyncio.sleep(0.3)
