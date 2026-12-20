@@ -71,7 +71,7 @@ def decode(blob):
     return np.frombuffer(blob,dtype="<f4").reshape(LENGTH,40)
 
 
-def fit(records):
+def fit(records, metadata=None):
     if len(records)<BOOK_TARGET:
         return None
     import torch
@@ -80,13 +80,19 @@ def fit(records):
     x = torch.from_numpy(np.stack([decode(blob) for blob,_ in records]))
     y = torch.tensor([int(up) for _,up in records],dtype=torch.float32)
     split = int(.8*len(y))
-    if y[:split].unique().numel()<2:
+    # Exclude the adjacent label and any outcome published after validation began.
+    train_ids=list(range(max(0,split-1)))
+    if metadata is not None:
+        start=metadata[split][0]
+        train_ids=[i for i in train_ids if metadata[i][0]+900<start and metadata[i][1]<start]
+    ids=torch.tensor(train_ids,dtype=torch.long)
+    if len(ids)<500 or y[ids].unique().numel()<2:
         return None
     model = network()
     optimizer = torch.optim.Adam(model.parameters(),lr=.002)
     loss = torch.nn.BCEWithLogitsLoss()
     for _ in range(5):
-        for batch in torch.randperm(split).split(64):
+        for batch in ids[torch.randperm(len(ids))].split(64):
             optimizer.zero_grad()
             error = loss(model(x[batch]),y[batch])
             error.backward()
@@ -95,9 +101,15 @@ def fit(records):
     with torch.no_grad():
         pred = torch.sigmoid(model(x[split:]))
         brier = float(((pred-y[split:])**2).mean())
-        base = float(((y[:split].mean()-y[split:])**2).mean())
-    # Only permit a separate live trial when the untouched final block beats both baselines.
-    return dict(model=model if brier<min(base,.25) else None,brier=brier,n=len(records)-split)
+        base = float(((y[ids].mean()-y[split:])**2).mean())
+    # Independent candidate must beat neutral, prevalence, and V5 on this same test.
+    v5_brier=None
+    if metadata is not None:
+        prior=torch.tensor([m[2] for m in metadata[split:]],dtype=torch.float32)
+        v5_brier=float(((prior-y[split:])**2).mean())
+    limit=min(base,.25,v5_brier if v5_brier is not None else .25)
+    return dict(model=model if brier<limit else None,brier=brier,n=len(records)-split,
+                neutral=base,v5_brier=v5_brier,hits=int(((pred>=.5)==y[split:]).sum()))
 
 
 def predict(model,blob):

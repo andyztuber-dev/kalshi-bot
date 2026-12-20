@@ -5,13 +5,14 @@ import logging
 import math
 import os
 import time
+import sys
 from collections import deque
 
 from sqlalchemy import create_engine
 
 from backend.btcmarket import coinbase_windows as windows
 from . import ROOT, STEP, BOOK_TARGET
-from . import coinbase, depth, journal, models, parallel, recovery
+from . import coinbase, depth, journal, models, parallel, recovery, adaptive, sequence
 from .models import DAY
 
 log = logging.getLogger("coinbase.v5")
@@ -36,6 +37,8 @@ class Experiment:
         self.db,self.source,self.client = db,source,client
         self.models = self.annual = self.net = self.hour = None
         self.trial = None
+        self.sequence_model = None
+        self.sequence_input = None
         self.books = deque(maxlen=80)
         self.state = {"training":"loading","annual":"loading","depth":"collecting",
                       "hour_model":"loading"}
@@ -48,6 +51,7 @@ class Experiment:
         data = journal.summarize(self.db,now)
         try:
             data["trials"] = parallel.summary(self.db,now,journal.side,journal.outcome)
+            data["adaptive"] = adaptive.summarize(self.db,now)
         except Exception:
             log.exception("Optional comparison report unavailable")
         data.update(self.state,updated=now, issues=list(self.errors),
@@ -204,6 +208,7 @@ class Experiment:
         data["evidence"] = journal.evidence(self.db,data,t)
         if journal.save(self.db,t,time.time(),data,book):
             log.info("V5 fixed window stored %s",t)
+            self.sequence_input = (t,recent,data["reference"])
             # The primary signal is already committed. Optional work never gates it.
             trial = self.trial
             if trial is not None:
@@ -217,6 +222,84 @@ class Experiment:
                 except Exception:
                     log.exception("Optional Coinbase scores unavailable")
         return 3
+
+    async def adapt(self):
+        now=time.time()
+        t=boundary(now)
+        # Allow the existing opening calculations to finish, without gating them.
+        if now<t+20:
+            return t+20-now
+        if now>=t+60 or self.db.execute("SELECT 1 FROM adaptive_calls WHERE t=?",(t,)).fetchone():
+            return max(1,t+STEP+20-now)
+        row=self.db.execute("SELECT * FROM calls WHERE t=?",(t,)).fetchone()
+        if not row:
+            if now<t+55:
+                return 2
+            return max(1,t+STEP+20-now)
+        d=json.loads(row["data"])
+        raw={"v5":d["v5"]}
+        if "depth" in d:
+            raw["depth"]=d["depth"]
+        trial=self.db.execute("SELECT * FROM trial_calls WHERE t=? AND made<=?",(t,now)).fetchone()
+        if trial:
+            raw.update(xgb=trial["xgb"],pressure=trial["pressure"])
+        payload=None
+        try:
+            p=await asyncio.wait_for(asyncio.to_thread(journal.read_base,self.source,t),timeout=4)
+            if isinstance(p,str):
+                p=json.loads(p)
+            if (journal.check_base(p,t,d["reference"]) is not None and p.get("status")=="ok"
+                    and p.get("horizon_seconds")==STEP and p["generated_at"]<=time.time()):
+                payload=p
+                raw["hybrid"]=journal.check_base(p,t,d["reference"])
+        except Exception:
+            log.warning("Adaptive hybrid input temporarily unavailable")
+        context={"regime":"unknown","trend":"unknown"}
+        try:
+            cache=self.sequence_input
+            candles=cache[1] if cache and cache[0]==t else await asyncio.to_thread(
+                journal.read_candles,self.source,t-241*60,t)
+            refs={int(r[0])+60:float(r[4]) for r in windows.clean(candles,t-241*60,t,60)
+                  if (int(r[0])+60)%STEP==0}
+            val=sequence.inputs(refs,t) if refs.get(t)==d["reference"] else None
+            if val is not None:
+                x,context=val
+                if self.sequence_model and self.sequence_model["asof"]<=t:
+                    raw.update(await asyncio.to_thread(sequence.predict,self.sequence_model["weights"],x))
+        except Exception:
+            log.exception("Optional sequence inference unavailable")
+        if adaptive.save(self.db,t,time.time(),raw,context,adaptive.read_flow(payload),clock=time.time):
+            log.info("Adaptive Coinbase scores fixed %s",t)
+        return max(1,t+STEP+20-time.time())
+
+    async def train_sequence(self):
+        path=ROOT/"sequence.json"
+        if self.sequence_model is None:
+            try:
+                self.sequence_model=json.loads(path.read_text())
+            except (OSError,ValueError):
+                self.sequence_model=sequence.seed()
+        self.state["sequence_validation"]={k:self.sequence_model[k] for k in ("asof","samples","validation")}
+        now=time.time()
+        if now-self.sequence_model["asof"]<7*DAY:
+            return 3600
+        if self.models is None or not 180<=now%STEP<=550:
+            return 90
+        # A separate, low-priority process releases Torch memory after fitting.
+        process=await asyncio.create_subprocess_exec(sys.executable,"-m","backend.v5.sequence_retrain")
+        try:
+            code=await asyncio.wait_for(process.wait(),140)
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+        if code==0:
+            fitted=json.loads(path.read_text())
+            if fitted["asof"]>self.sequence_model["asof"]:
+                self.sequence_model=fitted
+                self.state["sequence_validation"]={k:fitted[k] for k in ("asof","samples","validation")}
+            return 3600
+        return 1800
 
     async def match(self):
         # Read the stored baseline only AFTER the independent forecast is fixed.
@@ -277,20 +360,25 @@ class Experiment:
         n = self.db.execute("SELECT count(*) FROM calls WHERE final IS NOT NULL AND book IS NOT NULL").fetchone()[0]
         if n<BOOK_TARGET:
             return 600
-        records = [(r[0],r[1]>json.loads(r[2])["reference"]) for r in self.db.execute(
-            "SELECT book,final,data FROM calls WHERE book IS NOT NULL AND final IS NOT NULL ORDER BY t DESC LIMIT 4000")]
+        cutoff=time.time()
+        rows=list(reversed(self.db.execute(
+            """SELECT book,final,data,t,checked FROM calls WHERE book IS NOT NULL AND final IS NOT NULL
+               AND checked<=? AND t+900<=? ORDER BY t DESC LIMIT 4000""",(cutoff,cutoff)).fetchall()))
+        records=[(r["book"],r["final"]>json.loads(r["data"])["reference"]) for r in rows]
+        metadata=[(r["t"],r["checked"],json.loads(r["data"])["v5"]) for r in rows]
         self.state["depth"] = "training"
-        run = await asyncio.to_thread(depth.fit,records[::-1])
+        run = await asyncio.to_thread(depth.fit,records,metadata)
         self.net = run["model"] if run else None
         self.state.update(depth="trial" if self.net is not None else "validation",
-                          depth_test=run["n"] if run else 0)
+                          depth_test=run["n"] if run else 0,
+                          depth_validation={k:v for k,v in run.items() if k!="model"} if run else None)
         return DAY
 
     async def serve(self):
         await asyncio.gather(*(self.run(key,fn,retry) for key,fn,retry in [
             ("signal",self.opening,3),("baseline",self.match,8),("results",self.settle,20),
             ("coverage",self.monitor,15),("training",self.train,90),("annual",self.backfill,20),("book",self.collect,5),
-            ("depth",self.train_depth,1800),("status",self.publish,3)]))
+            ("depth",self.train_depth,1800),("adaptive",self.adapt,5),("sequence",self.train_sequence,90),("status",self.publish,3)]))
 
 
 async def main():

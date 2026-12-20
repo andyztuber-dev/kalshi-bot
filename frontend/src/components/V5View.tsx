@@ -24,12 +24,20 @@ type TrialCall = {start:number,end:number,reference:number,made:number,combined_
   imbalance:number|null,actual:Side|null,directions:Partial<Record<TrialKey,Side>>}
 type TrialStats={n:number,hits:number,v5_hits:number,paired:number,paired_hits:number,base_hits:number,blend_hits:number}
 type Trials={stats:Record<TrialKey,TrialStats>,live:TrialCall|null,latest:TrialCall[]}
+type AdaptiveKey='adaptive'|'hybrid_adaptive'|'tcn'|'lstm'|'flow'
+type AdaptiveLive={start:number,end:number,made:number,reference:number,scores:Partial<Record<AdaptiveKey,number>>,
+  components:Record<string,number>,weights:Record<string,number>,context:{regime:string,trend:string,volatility?:number,vol_ratio?:number},
+  flow:{imbalance:number,volume:number,trades:number,cvd:number}|null,learning_n:number,flow_n:number}
+type AdaptiveData={live:AdaptiveLive|null,stats:Record<AdaptiveKey,{n:number,hits:number,v5_hits:number,brier:number,v5_brier:number}>,
+  flow_count:number,pending:number,missing:number,promotion:string}
 type Dashboard = {
+  adaptive?:AdaptiveData,sequence_validation?:{asof:number,samples:number,validation:Record<string,{n:number,hits:number,brier:number,neutral:number}>}
   trials?:Trials,trial_model?:string,trial_samples?:number
   server_at:number, updated:number, status:'ok'|'starting'|'stale', first:number,
   training:string,training_n?:number,annual:string,annual_n?:number,depth:string,
   goal:number,pairs:number,pending:number,missing:number,unmatched:number,completed:boolean,
   book_count:number,book_target:number,depth_samples:number,latest_book:number|null,
+  depth_validation?:{n:number,hits:number,brier:number,neutral:number,v5_brier:number|null}|null
   live:Live|null,history:Result[],stats:Record<Model,Score>,issues:string[],
   v5_only:number,base_only:number
   coverage?:Coverage,no_close?:number
@@ -51,6 +59,37 @@ const get = async ():Promise<Dashboard> => {
 }
 function Signal({value}:{value?:Side|null}) {
   return <span className={value==='SUBE'?'rise':value==='BAJA'?'fall':'muted'}>{value==='SUBE'?'↑ SUBE':value==='BAJA'?'↓ BAJA':'—'}</span>
+}
+function AdaptivePanel({d,primary,now}:{d:Dashboard,primary:Live|null,now:number}){
+  const report=d.adaptive
+  if(!report)return null
+  const x=report.live
+  const call=x&&primary&&x.start===primary.start&&x.reference===primary.reference&&x.made<=now&&now<x.end?x:null
+  const keys:AdaptiveKey[]=['adaptive','hybrid_adaptive','tcn','lstm','flow']
+  const labels={adaptive:'Consenso adaptativo',hybrid_adaptive:'Híbrido adaptativo',tcn:'TCN',lstm:'LSTM',flow:'Flujo de órdenes'}
+  const sources:Record<string,string>={v5:'V5',hybrid:'Híbrido',xgb:'XGBoost',pressure:'Volumen',depth:'DeepLOB',tcn:'TCN',lstm:'LSTM',flow:'Flujo'}
+  const direction=(p?:number):Side|undefined=>p==null?undefined:p>=.5?'SUBE':'BAJA'
+  return <article className="v5blend">
+    <div className="between"><h2>Consenso adaptativo · 15 min</h2><small>PRUEBA</small></div>
+    {call?<><div className="v5big"><Signal value={direction(call.scores.adaptive)}/></div>
+      <p>{clock(call.start)} – {clock(call.end)} · {dollars.format(call.reference)} · Fijada {clock(call.made,true)}</p>
+      <div className="between"><span>Híbrido adaptativo</span><Signal value={direction(call.scores.hybrid_adaptive)}/></div>
+      <p>Volatilidad {call.context.regime} · Tendencia {call.context.trend} · {Object.keys(call.weights).length} motores</p>
+      <p>{call.flow?'Flujo real Coinbase · '+percent(Math.abs(call.flow.imbalance),1)+' '+(call.flow.imbalance>=0?'comprador':'vendedor'):'Flujo de órdenes sin cobertura completa'}</p>
+    </>:<strong>{!primary?'Sin V5 principal vigente':now%900<60?'Calculando nuevas señales':'Próximo cálculo a las '+clock(primary.end)}</strong>}
+    <details><summary>Precisión, pesos y validación</summary>
+      <p>Los pesos se actualizan con los cierres previos conocidos. La calibración requiere al menos 100 resultados por motor. No hay filtro por confianza ni sustitución automática del V5.</p>
+      {call&&<><h3>Pesos fijados para este intervalo</h3>{Object.entries(call.weights).map(([k,w])=><div className="counts" key={k}><span>{sources[k]??k}</span><Signal value={direction(call.components[k])}/><b>{percent(w,1)}</b></div>)}</>}
+      <p>{report.flow_count} intervalos con flujo real registrado. El motor de flujo necesita al menos 100 cierres y 15 observaciones del grupo de presión.</p>
+      <h3>Aciertos en vivo · mismos cierres que V5</h3>
+      <div className="v5table"><table><thead><tr><th>Motor</th><th>Señal</th><th>Aciertos</th><th>Precisión</th><th>V5</th><th>Brier</th></tr></thead>
+        <tbody>{keys.map(k=>{const s=report.stats[k];return <tr key={k}><td>{labels[k]}</td><td><Signal value={direction(call?.scores[k])}/></td>
+          <td>{s.hits}/{s.n}</td><td>{percent(s.hits,s.n)}</td><td>{percent(s.v5_hits,s.n)}</td><td>{s.n?s.brier.toFixed(4):'—'}</td></tr>})}</tbody></table></div>
+      <p>{report.pending} pendientes · {report.missing} sin cierre. Brier menor es mejor.</p>
+      {d.sequence_validation&&<><h3>Validación histórica neural</h3>{Object.entries(d.sequence_validation.validation).map(([k,s])=><div className="counts" key={k}><span>{k.toUpperCase()}</span><span>{s.hits}/{s.n}</span><b>{percent(s.hits,s.n)}</b></div>)}
+        <p>Entrenamiento y evaluación separados en el tiempo. Revisión semanal. No demuestra rentabilidad.</p></>}
+    </details>
+  </article>
 }
 function TrialPanel({d,primary,now}:{d:Dashboard,primary:Live|null,now:number}){
   const report=d.trials
@@ -213,6 +252,7 @@ export default function V5View(){
       </article>
       {d.blend&&<BlendPanel data={d.blend} now={now} stale={stale} backup={!!backup} primary={live}/>}
     </div>
+    <AdaptivePanel d={d} primary={live} now={now}/>
     <TrialPanel d={d} primary={live} now={now}/>
     {d.recovery&&d.recovery.history.length>0&&<BackupHistory data={d.recovery}/>}
     <article>
@@ -242,6 +282,7 @@ export default function V5View(){
       <article><h3>DeepLOB · Libro de órdenes</h3>
         <strong>{bookStatus}</strong>
         <p>{count(d.book_count)} / {count(d.book_target)} secuencias mínimas con cierre conocido.</p>
+        {d.depth_validation&&<p>Evaluación cronológica · {d.depth_validation.hits}/{d.depth_validation.n} aciertos · Brier {d.depth_validation.brier.toFixed(4)}{d.depth_validation.v5_brier!=null?' frente a '+d.depth_validation.v5_brier.toFixed(4)+' de V5':''}.</p>}
         <p>Se toman 10 niveles por lado antes de cada intervalo. Una secuencia necesita 32 muestras recientes. DeepLOB solo emitirá su propia señal si supera la validación inicial.</p>
         <p>{d.latest_book?'Última muestra a las '+clock(d.latest_book,true):'Muestreo durante los 3 min 30 s previos al inicio.'}</p>
       </article>

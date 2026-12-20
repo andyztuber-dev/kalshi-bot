@@ -121,3 +121,41 @@ GET /api/v5/status exposes trials.live, trials.latest and trials.stats.
 Each variant compares with V5 on its own confirmed closes. Hybrid and
 50/50 comparisons require the on-time common subset. The unmodified
 500-pair study retains its own counts. See tests/test_v5_parallel.py.
+
+## Adaptive and neural research (forward-only)
+
+The existing engines and journals remain unchanged. Every quarter with a
+valid primary V5 signal, a separate task freezes an adaptive experimental
+forecast after second 20 and before second 60. It uses all available genuine
+on-time Coinbase inputs. Missing inputs are omitted; disagreement and low
+scores never suppress a forecast. Missing V5 inputs leave the existing
+hybrid and recovery paths available.
+
+- V5/hybrid adaptive and multi-model consensus: weights are exponentially
+  related to recent Brier loss, shrunk toward equal weights. At least 40
+  records in the same volatility regime enable regime-specific weights.
+  Calibration uses score-bin outcomes from at least 100 prior settled calls
+  and shrinks toward each raw score. Only outcomes whose recorded settlement
+  check precedes the prediction boundary enter either calculation.
+- TCN and LSTM: 16 consecutive 15-minute log returns derived from exact
+  Coinbase closes, with local scale and volatility measures. Chronological
+  80/20 validation and a one-window embargo; NumPy evaluates the exported
+  small networks without loading Torch in the opening path. The seed was
+  fitted with the previously audited 90-day Coinbase prices; reproduce with
+  scripts/train_sequence.py and the historical score CSV. Each week a
+  low-priority separate process compares both networks on a fresh chronological
+  test and retains the previous parameters unless both accuracy and Brier
+  improve on the same test. No test outcome is used for training.
+- Flow: actual aggressor-side data (60 seconds, with trade-ID coverage) from
+  the already published Coinbase hybrid payload. Separate empirical scores
+  require at least 100 settled flow samples and 15 in the applicable bin.
+  There is no substitution of candle volume for missing trades.
+- DeepLOB continues collecting genuine L2 data. At 1,000 settled sequences
+  its chronological holdout also has to beat V5 Brier, the neutral score and
+  prevalence on matched windows before an independent live signal is allowed.
+  Late labels and the adjacent interval are excluded from training.
+- GET /api/v5/status exposes the new adaptive section, fixed component scores,
+  weights, source coverage, paired V5 hit counts and Brier loss. No automatic
+  promotion to the original engines or orders. Historical replay of the
+  available V5/hybrid scores and neural holdout uses scripts/evaluate_adaptive.py.
+  Real flow and book data have no retrospective substitutes.
