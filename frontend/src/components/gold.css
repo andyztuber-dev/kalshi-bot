@@ -1,0 +1,13 @@
+.gold15{flex:1;overflow:auto;font:15px/1.45 system-ui,sans-serif;color:#eef2fa;padding:clamp(12px,3vw,32px)}
+.gold15 .auwrap{max-width:960px;margin:auto;display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.gold15 .augrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:14px}
+.gold15 article{padding:clamp(14px,2vw,22px);background:#101c2b;border:1px solid #2e4156;border-radius:14px;min-width:0}
+.gold15 .growAu{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.gold15 h1,.gold15 .aubig{font-size:clamp(23px,4vw,31px);font-weight:700}
+.gold15 h2{font-weight:650;font-size:16px;margin-bottom:12px}
+.gold15 p,.gold15 small{color:#b8c7d8;margin:6px 0}
+.gold15 small{font-size:13px}
+.gold15 strong,.gold15 .aubig{color:#f6c567}
+.gold15 .gup{color:#58e5b0}
+.gold15 .gdown{color:#ff9191}
+.gold15 svg{margin:10px 0;display:block;touch-action:pan-y}
