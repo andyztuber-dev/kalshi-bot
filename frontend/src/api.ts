@@ -199,6 +199,7 @@ export type LiveFeed = {
   market_fresh: boolean
   close: number | null
   market: KxBtcMarket | null
+  kalshi_target?: {ticker:string;floor_strike:number;open_time:string;close_time:string;confirmed_at:number} | null
   forecast: {ticker:string; generated_at:number; close:number; gbm_yes:number; brti_yes?:number|null; regime?:{ratio:number;label:string}|null; market_yes:number; spot:number; strike:number; seconds_remaining:number} | null
   agreement?:{status:string;models:number;min_yes?:number;max_yes?:number;spread?:number}
   context?: {kalshi_auth_configured?:boolean;brti:{price:number;event_at:number}|null; brti_1hz:{price:number;event_at:number;trailing?:{average:number;count:number};final_minute?:{average:number;count:number}}|null; kraken:{mid:number;event_at:number}|null; book:{imbalance:number;yes_bid_depth:number;no_bid_depth:number;received_at:number;source?:string}|null;cross_exchange_spread:number|null}

@@ -15,11 +15,11 @@ from typing import Optional, List
 
 from backend.config import settings
 from backend.models.database import SessionLocal, KxBtcSnapshot, KxBtcCandle, BtcCandle
-from backend.scanner.kalshi_api import KalshiScannerAPI
+from backend.btcmarket import kalshi_market_data as md
 
 logger = logging.getLogger("trading_bot")
 
-_api = KalshiScannerAPI()
+_reader = md.MarketReader()
 _last_prune: Optional[datetime] = None
 
 
@@ -33,32 +33,85 @@ _market_lock = asyncio.Lock()
 _market_cache = None
 _market_next = 0.0
 _market_observed_at = None
+_display_target = None
+_failures = 0
+_restored = False
 
 def cached_market():
-    """Nonblocking snapshot; timestamp is the last successful upstream read."""
+    """Actual fresh market observations for analytics; never the display cache."""
     return _market_cache, _market_observed_at
 
 
+def cached_display_target(now=None):
+    """Immutable strike-only snapshot, valid only during its actual contract."""
+    now = time.time() if now is None else now
+    if not _display_target or not md.confirmed_target(_display_target, now, settings.KXBTC15M_SERIES_TICKER):
+        return None
+    if not 0 <= now-_display_target["confirmed_at"] <= 900:
+        return None
+    return dict(_display_target)
+
+
+def _restore_target():
+    """Restore the current strike after a service restart from real recorded data."""
+    db = SessionLocal()
+    try:
+        row = db.query(KxBtcSnapshot).order_by(KxBtcSnapshot.timestamp.desc()).first()
+        if not row or not row.open_time or not row.close_time or not row.timestamp:
+            return None
+        def iso(t): return t.replace(tzinfo=timezone.utc).isoformat()
+        now=time.time()
+        target=md.confirmed_target(dict(ticker=row.ticker,floor_strike=row.floor_strike,
+            open_time=iso(row.open_time),close_time=iso(row.close_time)),now,settings.KXBTC15M_SERIES_TICKER)
+        observed=row.timestamp.replace(tzinfo=timezone.utc).timestamp()
+        if target and 0 <= now-observed <= 900:
+            return dict(target,confirmed_at=observed)
+    finally:
+        db.close()
+
+
 async def get_current_market() -> Optional[dict]:
-    """Share a short-lived market cache across callers."""
-    global _market_cache, _market_next, _market_observed_at
+    """Short bounded read; preserve only the fixed strike for display on failure."""
+    global _market_cache, _market_next, _market_observed_at, _display_target, _failures, _restored
     async with _market_lock:
-        now = time.monotonic()
-        if now >= _market_next:
-            _market_next = now + 5
+        if not _restored:
+            _restored=True
             try:
-                data = await _api.get_markets(series_ticker=settings.KXBTC15M_SERIES_TICKER, status="open")
-                markets = data.get("markets", [])
-                _market_cache = markets[0] if markets else None
-                _market_observed_at = time.time()
+                _display_target=await asyncio.to_thread(_restore_target)
             except Exception:
-                _market_cache = None
-                _market_observed_at = None
-                _market_next = time.monotonic() + 60
-                logger.warning("Kalshi market fetch failed; cooling down", exc_info=True)
-        if _market_cache:
-            close = _parse_kalshi_time(_market_cache.get("close_time"))
-            if close and close > datetime.utcnow():
+                logger.warning("Kalshi display target restore unavailable")
+        if time.monotonic() >= _market_next:
+            try:
+                markets=await _reader.fetch(settings.KXBTC15M_SERIES_TICKER,time.time())
+                now=time.time()
+                valid=[(m,md.confirmed_target(m,now,settings.KXBTC15M_SERIES_TICKER))
+                       for m in markets]
+                valid=[(m,t) for m,t in valid if t is not None]
+                # Ambiguity must not introduce an incorrect contract price.
+                if len(valid)==1:
+                    market,target=valid[0]
+                    _market_cache={**market,"floor_strike":target["floor_strike"]}
+                    _market_observed_at=now
+                    _display_target=dict(target,confirmed_at=now)
+                    until=datetime.fromisoformat(target["close_time"].replace("Z","+00:00")).timestamp()-now
+                    _market_next=time.monotonic()+min(md.POLL_SECONDS,max(.2,until))
+                    if _failures:logger.info("Kalshi market-data connection recovered")
+                    _failures=0
+                else:
+                    _market_cache=None
+                    _market_observed_at=None
+                    _market_next=time.monotonic()+2
+            except Exception as exc:
+                # Do NOT reuse stale market quotes in forecast or snapshot recording.
+                _market_cache=None
+                _market_observed_at=None
+                _failures+=1
+                wait=exc.delay if isinstance(exc,md.MarketRateLimit) else min(md.MAX_FAILURE_DELAY,2**min(_failures,4))
+                _market_next=time.monotonic()+wait
+                logger.warning("Kalshi market-data unavailable (%s); retry in %.1fs",type(exc).__name__,wait)
+        now=time.time()
+        if _market_cache and _market_observed_at is not None and 0<=now-_market_observed_at<=15:
+            if md.confirmed_target(_market_cache,now,settings.KXBTC15M_SERIES_TICKER):
                 return _market_cache
         return None
 

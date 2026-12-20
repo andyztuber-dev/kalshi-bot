@@ -85,8 +85,20 @@ export default function ProView(){
   const market=actualQuote&&!quote.isError&&actualQuote.market_fresh&&candidate&&
     candidate.ticker.startsWith('KXBTC15M-')&&Number.isFinite(candidate.floor_strike)&&candidate.floor_strike>0&&
     marketAge>=0&&marketAge<=15&&marketOpen<=qnow&&qnow<marketClose&&marketClose-marketOpen===900?candidate:null
-  const displayedTarget=chartTarget==='kalshi'?market?.floor_strike:selected.side?selectedRef:undefined
-  const displayedLabel=chartTarget==='kalshi'?'Objetivo Kalshi':'Referencia Coinbase'
+  // The last confirmed strike is metadata, not a live quote. Keep it only
+  // until its own closing time, and mark it explicitly as disconnected.
+  const savedTarget=actualQuote?.kalshi_target
+  const savedOpen=Date.parse(savedTarget?.open_time??'')/1000
+  const savedClose=Date.parse(savedTarget?.close_time??'')/1000
+  const confirmedAge=qnow-(savedTarget?.confirmed_at??0)
+  const cachedTarget=savedTarget&&savedTarget.ticker.startsWith('KXBTC15M-')&&
+    Number.isFinite(savedTarget.floor_strike)&&savedTarget.floor_strike>0&&confirmedAge>=0&&confirmedAge<=900&&
+    savedOpen<=qnow&&qnow<savedClose&&savedClose-savedOpen===900?savedTarget:null
+  const target=market??cachedTarget
+  const targetClose=market?marketClose:savedClose
+  const targetCached=!!target&&!market
+  const displayedTarget=chartTarget==='kalshi'?target?.floor_strike:selected.side?selectedRef:undefined
+  const displayedLabel=chartTarget==='kalshi'?(targetCached?'Objetivo Kalshi (confirmado)':'Objetivo Kalshi'):'Referencia Coinbase' 
   const bars=useMemo(()=>Array.isArray(candles.data)?candles.data.filter(c=>Number.isFinite(c.close)&&Number.isFinite(c.time)&&c.close>0).slice(-100):[],[candles.data])
   const last=bars[bars.length-1]
   const candlePeriod=interval==='1m'?60:interval==='5m'?300:900
@@ -122,10 +134,11 @@ export default function ProView(){
       <section className="pro-card pro-market" aria-label="Cotización Coinbase y contrato Kalshi">
         <div className="pro-quote-section"><h2>BTC / USD · Coinbase</h2><strong className="pro-spot">{usd(spot)}</strong><small className={spot!=null?'pro-up':'pro-neutral'}>{spot==null?'Precio en vivo no disponible':actualQuote?.spot_source==='websocket'?'Datos WebSocket · Solo análisis':'Datos REST · Solo análisis'}</small></div>
         <div className="pro-target-section">
-          <h2>PRECIO OBJETIVO KALSHI</h2><strong className="pro-strike">{usd(market?.floor_strike)}</strong>
+          <h2>PRECIO OBJETIVO KALSHI</h2><strong className="pro-strike">{usd(target?.floor_strike)}</strong>
           <small>TIEMPO PARA EL CIERRE DEL CONTRATO</small>
-          <strong className={'pro-contract-clock '+(market&&marketClose-qnow<=60?'pro-down':'')}>{market?countdown(Math.ceil(marketClose-qnow)):'—'}</strong>
-          {!market&&<small className="pro-market-wait">Esperando contrato actualizado</small>}
+          <strong className={'pro-contract-clock '+(target&&targetClose-qnow<=60?'pro-down':'')}>{target?countdown(Math.ceil(targetClose-qnow)):'—'}</strong>
+          {targetCached&&<small className="pro-market-wait" role="status">Reconectando Kalshi · último objetivo confirmado</small>}
+          {!target&&<small className="pro-market-wait" role="status">Reconectando Kalshi · esperando objetivo del contrato vigente</small>}
         </div>
         <div className="pro-fixed-section"><h2>BTC · PREDICCIÓN FIJA 15M</h2><span>{selected.label} · {time(start)} – {time(end)}</span><strong className={directionClass(selected.side)}>{selected.side==='SUBE'?'↑ SUBE':selected.side==='BAJA'?'↓ BAJA':'EN ESPERA'}</strong><small>Resultado fijo hasta el cierre · Coinbase</small></div>
         <p className="pro-market-note">El objetivo Kalshi es informativo; no influye en los motores. Kalshi liquida con el índice BRTI.</p>

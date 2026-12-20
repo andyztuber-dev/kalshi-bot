@@ -207,4 +207,5 @@ def snapshot():
     learned = _ml if valid and _ml and _ml["ticker"] == market["ticker"] and fresh(_ml["generated_at"], now, 25) else None
     context=market_context.context(market.get("ticker") if market else None,now,info["spot"])
     return {"server_at": now, **info, "context":context, "market": market if info["market_fresh"] else None,
+            "kalshi_target": kalshi_poll.cached_display_target(now),
             "forecast": forecast, "learned": learned,"agreement":disagreement(forecast,learned), "simulation": True}
