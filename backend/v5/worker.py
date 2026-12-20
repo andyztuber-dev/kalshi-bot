@@ -12,7 +12,7 @@ from sqlalchemy import create_engine
 
 from backend.btcmarket import coinbase_windows as windows
 from . import ROOT, STEP, BOOK_TARGET
-from . import coinbase, depth, journal, models, parallel, recovery, adaptive, sequence, v6
+from . import coinbase, depth, journal, models, parallel, recovery, adaptive, sequence, v6, paired_audit
 from .models import DAY
 
 log = logging.getLogger("coinbase.v5")
@@ -64,6 +64,10 @@ class Experiment:
                 data["v6"] = self.v6.summary(now)
         except Exception:
             log.exception("V6 report unavailable")
+        try:
+            data["paired_audit"] = paired_audit.summarize(self.db,now)
+        except Exception:
+            log.exception("Paired audit unavailable")
         data.update(self.state,updated=now, issues=list(self.errors),
                     latest_book=self.books[-1][0] if self.books else None,
                     depth_samples=len(self.books))

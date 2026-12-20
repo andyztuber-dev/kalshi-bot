@@ -361,7 +361,7 @@ class Experiment:
 
     def summary(self,now):
         ys=[];ps=[];base=[];ty=[];tp=[];ry=[];rp=[];rb=[];v5=[];hybrid=[];pairs=[];recent=[];live=None;coverage={};aux={}
-        for r in self.db.execute("""SELECT v.*,c.data AS old,c.base AS hybrid FROM v6_calls v
+        for r in self.db.execute("""SELECT v.*,c.data AS old,c.base AS hybrid,c.final AS old_final,c.checked AS old_checked FROM v6_calls v
               LEFT JOIN calls c USING(t) WHERE v.made<=? ORDER BY v.t DESC""",(now,)):
             d=json.loads(r["data"]);t=r["t"]
             actual=int(r["final"]>r["reference"]) if r["final"] is not None and r["checked"]<=now and t+STEP<=now else None
@@ -373,7 +373,9 @@ class Experiment:
                     ry.append(actual);rp.append(d["regime_score"]);rb.append(d["score"])
                 if r["old"]:
                     old=json.loads(r["old"])
-                    if old["reference"]==r["reference"] and r["hybrid"] is not None:
+                    if (old["reference"]==r["reference"] and r["hybrid"] is not None
+                            and r["old_final"]==r["final"] and r["old_checked"] is not None
+                            and t+STEP<=r["old_checked"]<=now):
                         pairs.append((actual,d["score"]));v5.append(old["v5"]);hybrid.append(r["hybrid"])
             if len(recent)<20:
                 item=dict(start=t,end=t+STEP,made=r["made"],reference=r["reference"],actual=actual,**d)
