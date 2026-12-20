@@ -66,6 +66,11 @@ export default function ProView(){
     {id:'depth',label:'DeepLOB',side:live?.directions.depth,up:raw('depth'),stats:d?.stats?.depth,hint:live?.directions.depth?'Prueba':d?.depth==='trial'?'Sin muestra':d?.book_target?d.book_count+' / '+d.book_target:'Esperando'},
     ...(fallback?[{id:'backup',label:'V5 respaldo',side:fallback.direction,hint:'Prueba'}]:[])
   ]
+  // Count only the same current-window signals that are displayed below.
+  // Dependent ensembles are counted as rows, not independent probabilities.
+  const upCount=rows.filter(r=>r.side==='SUBE').length
+  const downCount=rows.filter(r=>r.side==='BAJA').length
+  const waitingCount=rows.length-upCount-downCount
   const selected=rows.find(r=>r.id===focus)??rows[0]
   const selectedRef=(selected.id==='v6'||selected.id==='v6_transformer')?v6?.reference:selected.id==='hybrid'&&matchH?h?.reference_price:selected.id==='backup'?fallback?.reference:live?.reference
   const selectedUp=selected.side&&side(selected.up)===selected.side?selected.up:undefined
@@ -92,6 +97,15 @@ export default function ProView(){
   const buy=flow&&Number.isFinite(flow.imbalance)&&Math.abs(flow.imbalance)<=1?(1+flow.imbalance)/2:undefined
   return <main className="pro-shell"><div className="pro-wrap">
     <div className="pro-heading"><div><span className="pro-eyebrow"><Activity size={14}/> COINBASE · BTC/USD</span><h1>Panel de predicción</h1></div><span className={'pro-status '+(fresh?'ready':'')}><i/>{fresh?'Datos actualizados':d?'Reconectando':'Conectando'}</span></div>
+    <section className="pro-card pro-votes" aria-label="Resumen de señales de todos los motores">
+      <div className="pro-votes-title"><h2>Votos de los motores</h2><small>{time(start)} – {time(end)}</small></div>
+      <div className="pro-votes-counts" role="status" aria-live="polite">
+        <div className="pro-vote pro-vote-up"><span><ArrowUpRight size={18} aria-hidden="true"/> SUBEN</span><strong>{upCount}</strong></div>
+        <div className="pro-vote pro-vote-down"><span><ArrowDownRight size={18} aria-hidden="true"/> BAJAN</span><strong>{downCount}</strong></div>
+        <div className="pro-vote pro-vote-wait"><span>SIN SEÑAL</span><strong>{waitingCount}</strong></div>
+      </div>
+      <div className="pro-votes-foot"><small>{upCount+downCount} de {rows.length} con señal vigente</small><small>Conteo de señales, no probabilidad</small></div>
+    </section>
     <section className="pro-hero pro-card" aria-label="Predicción de 15 minutos">
       <div className="pro-period"><small>INTERVALO DE 15 MIN</small><b>{time(start)} – {time(end)}</b><span>{selected.label}</span></div>
       <div className="pro-main-signal"><span className={directionClass(selected.side)}>{selected.side??'EN ESPERA'}</span><small>{selected.side?selectedRef?'Referencia '+usd(selectedRef):'Señal vigente':'Sin señal vigente'}</small></div>

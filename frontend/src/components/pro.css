@@ -66,3 +66,15 @@
 .pro-target-tabs button{border:1px solid #324459;color:#a5b5c8;border-radius:5px;font-size:11px;padding:5px 8px}
 .pro-target-tabs button[aria-pressed=true]{border-color:#e8b34d;color:#f6c35b;background:#2b281e}
 @media(max-width:760px){.pro-workspace{grid-template-areas:"market" "chart" "engines" "metrics";grid-template-rows:auto auto auto auto}.pro-bottom{grid-template-columns:minmax(0,1fr)}.pro-chart-body{flex:none;min-height:0;height:320px}.pro-quote-section,.pro-target-section,.pro-fixed-section{padding:13px 16px}.pro-market .pro-market-note{padding:0 16px 12px}}
+
+.pro-votes{display:grid;gap:10px;padding:13px 16px}
+.pro-votes-title,.pro-votes-foot{display:flex;justify-content:space-between;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.pro-votes-title h2{font-size:14px;font-weight:750}
+.pro-votes-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.pro-vote{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border:1px solid;border-radius:7px;min-width:0}
+.pro-vote span{font-size:12px;font-weight:750;display:flex;align-items:center;gap:4px}
+.pro-vote strong{font-size:clamp(26px,3.5vw,40px);font-weight:850;line-height:1}
+.pro-vote-up{background:#0b3228;border-color:#245e48;color:#56e5a6}
+.pro-vote-down{background:#381e27;border-color:#74404a;color:#ff8492}
+.pro-vote-wait{background:#1b2735;border-color:#364557;color:#b7c6d8}
+@media(max-width:520px){.pro-votes{padding:11px}.pro-vote{flex-direction:column;align-items:flex-start;padding:9px;gap:6px}.pro-vote span{font-size:10px}.pro-vote svg{width:14px;height:14px}.pro-votes-foot small{font-size:10px}}
