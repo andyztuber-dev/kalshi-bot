@@ -45,6 +45,24 @@ class V6Tests(unittest.TestCase):
         self.assertIsNotNone(out["live"])
         self.assertIsNotNone(out["live"]["transformer_score"])
         self.assertEqual(self.db.execute("SELECT count(*) FROM calls").fetchone()[0],0)
+    def test_regime_challenger_only_and_temporal(self):
+        t=self.t; candles=[(t-i*60,100,101,99,100,1) for i in range(241,0,-1)]
+        exp=v6.Experiment(self.db,None,[])
+        challenger=exp.seed["regime_candidate"]
+        prices={t-i*900:100 for i in range(17)}
+        original=v6.tokens(prices,t)
+        prices[t+900]=500
+        np.testing.assert_equal(v6.regime_design(original),v6.regime_design(v6.tokens(prices,t)))
+        with patch.object(v6.time,"time",return_value=t+27),patch.object(journal,"read_base",return_value=None):
+            asyncio.run(exp.open((t,candles,100)))
+        live=exp.summary(t+30)["live"]
+        self.assertEqual(live["score"],live["price_score"])
+        self.assertTrue(0<live["regime_score"]<1)
+        self.assertEqual(exp.summary(t+30)["regime_research"]["candidate"]["n"],0)
+        self.db.execute("UPDATE v6_calls SET final=101,checked=?",(t+920,))
+        paired=exp.summary(t+921)["regime_research"]
+        self.assertEqual(paired["candidate"]["n"],1)
+        self.assertEqual(paired["v6"]["n"],1)
     def test_summary_uses_only_resolved(self):
         t=self.t
         v6.save(self.db,t,t+25,100,dict(score=.51,price_score=.51,features={},mode="price_attention"))

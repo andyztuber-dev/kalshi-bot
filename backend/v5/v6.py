@@ -50,6 +50,20 @@ def score(model,x):
     return float(sigmoid((design(x)-np.asarray(model["mean"]))/np.asarray(model["scale"]) @
                          np.asarray(model["coef"])+model["intercept"]))
 
+def regime_design(x):
+    """Fixed, causal multi-scale returns and volatility interaction features."""
+    r=np.asarray(x,float)[:,1]
+    vol=max(float(r.std()),.05)
+    returns=np.array([r[-n:].sum()/vol/np.sqrt(n) for n in (1,2,4,8,16)])
+    regime=float(r[-4:].std()/vol)
+    return np.r_[returns,regime,np.log1p(vol),returns*regime,
+                 abs(returns[0]),np.sign(returns[0])*abs(returns[0])**.5]
+
+def regime_score(model,x):
+    features=regime_design(x)
+    return float(sigmoid((features-np.asarray(model["mean"]))/np.asarray(model["scale"])
+                         @np.asarray(model["coef"])+model["intercept"]))
+
 def book_features(samples,t):
     rows=[(stamp,x) for stamp,recv,x in samples if t-150<=stamp<=recv<t]
     if len(rows)<12 or t-rows[-1][0]>12:
@@ -280,6 +294,10 @@ class Experiment:
                   mode="micro" if model and model["validation"]["passed"] else "price_"+self.seed.get("price_model","attention"))
         if self.joint and self.joint["asof"]<=t:
             data["joint_scores"]=joint_predict(self.joint,base,f)
+        # Research challenger only. Never changes the issued V6 prediction.
+        challenger=self.seed.get("regime_candidate")
+        if challenger and challenger["asof"]<=t:
+            data["regime_score"]=regime_score(challenger,x)
         save(self.db,t,time.time(),ref,data)
         return 3
 
@@ -342,7 +360,7 @@ class Experiment:
         return 300
 
     def summary(self,now):
-        ys=[];ps=[];base=[];ty=[];tp=[];v5=[];hybrid=[];pairs=[];recent=[];live=None;coverage={};aux={}
+        ys=[];ps=[];base=[];ty=[];tp=[];ry=[];rp=[];rb=[];v5=[];hybrid=[];pairs=[];recent=[];live=None;coverage={};aux={}
         for r in self.db.execute("""SELECT v.*,c.data AS old,c.base AS hybrid FROM v6_calls v
               LEFT JOIN calls c USING(t) WHERE v.made<=? ORDER BY v.t DESC""",(now,)):
             d=json.loads(r["data"]);t=r["t"]
@@ -351,6 +369,8 @@ class Experiment:
             if actual is not None:
                 ys.append(actual);ps.append(d["score"]);base.append(d["price_score"])
                 if d.get("transformer_score") is not None:ty.append(actual);tp.append(d["transformer_score"])
+                if d.get("regime_score") is not None:
+                    ry.append(actual);rp.append(d["regime_score"]);rb.append(d["score"])
                 if r["old"]:
                     old=json.loads(r["old"])
                     if old["reference"]==r["reference"] and r["hybrid"] is not None:
@@ -367,6 +387,8 @@ class Experiment:
         return dict(live=live,latest=recent,stats=stats,comparison=comparison,coverage=coverage,
             auxiliary_labels=aux,seed_validation=self.seed["validation"],
             transformer_stats=metrics(ty,tp) if ty else dict(n=0,hits=0,brier=None),
+            regime_research={"candidate":metrics(ry,rp),"v6":metrics(ry,rb)} if ry else {"candidate":{"n":0,"hits":0,"brier":None},"v6":{"n":0,"hits":0,"brier":None}},
+            regime_validation=(self.seed.get("regime_candidate") or {}).get("validation"),
             transformer_validation=self.seed.get("transformer_validation"),micro_validation=self.model["validation"] if self.model else None,
             joint_validation=self.joint["validation"] if self.joint else None,
             min_micro=MIN_TRAIN+MIN_TEST,promotion="research_only")
