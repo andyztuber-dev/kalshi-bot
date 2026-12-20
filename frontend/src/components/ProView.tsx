@@ -3,6 +3,7 @@ import {useQuery} from '@tanstack/react-query'
 import {Activity,ArrowDownRight,ArrowUpRight,Clock3,BarChart3,CheckCircle2} from 'lucide-react'
 import {fetchBtcCandles,fetchLiveFeed,fetchHybridPrediction} from '../api'
 import {BtcCandlestickChart} from './BtcCandlestickChart'
+import CoinbaseSpotQuote from './CoinbaseSpotQuote'
 import './pro.css'
 
 type Side='SUBE'|'BAJA'
@@ -132,7 +133,7 @@ export default function ProView(){
         <div className="pro-chart-footer"><span>Velas y volumen de Coinbase · gráfico UTC</span><span>Última vela (local): {last?time(last.time):'—'}</span></div>
       </section>
       <section className="pro-card pro-market" aria-label="Cotización Coinbase y contrato Kalshi">
-        <div className="pro-quote-section"><h2>BTC / USD · Coinbase</h2><strong className="pro-spot">{usd(spot)}</strong><small className={spot!=null?'pro-up':'pro-neutral'}>{spot==null?'Precio en vivo no disponible':actualQuote?.spot_source==='websocket'?'Datos WebSocket · Solo análisis':'Datos REST · Solo análisis'}</small></div>
+        <CoinbaseSpotQuote fallbackPrice={spot} fallbackEventAt={actualQuote?.spot_trade_at} fallbackSource={actualQuote?.spot_source} serverAt={actualQuote?.server_at} responseAt={quote.dataUpdatedAt}/>
         <div className="pro-target-section">
           <h2>PRECIO OBJETIVO KALSHI</h2><strong className="pro-strike">{usd(target?.floor_strike)}</strong>
           <small>TIEMPO PARA EL CIERRE DEL CONTRATO</small>
