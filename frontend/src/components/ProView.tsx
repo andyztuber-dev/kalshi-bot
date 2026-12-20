@@ -32,6 +32,7 @@ export default function ProView(){
   const [interval,setIntervalView]=useState<'1m'|'5m'|'15m'>('15m')
   const candles=useQuery({queryKey:['btc-candles',interval,'1d'],queryFn:()=>fetchBtcCandles(interval,'1d'),refetchInterval:15000,retry:1})
   const [focus,setFocus]=useState('v5')
+  const [chartTarget,setChartTarget]=useState<'kalshi'|'coinbase'>('kalshi')
   const [tick,setTick]=useState(Date.now())
   useEffect(()=>{const id=window.setInterval(()=>setTick(Date.now()),1000);return()=>window.clearInterval(id)},[])
   const d=q.data
@@ -67,6 +68,16 @@ export default function ProView(){
   const actualQuote=quote.data
   const qnow=actualQuote?actualQuote.server_at+Math.max(0,tick-quote.dataUpdatedAt)/1000:now
   const spot=actualQuote&&!quote.isError&&actualQuote.spot_fresh&&typeof actualQuote.spot_trade_at==='number'&&qnow-actualQuote.spot_trade_at>=0&&qnow-actualQuote.spot_trade_at<=12?actualQuote.spot:null
+  // Market quote is display-only. Never pass it to a prediction or select a signal from it.
+  const candidate=actualQuote?.market
+  const marketOpen=Date.parse(candidate?.open_time??'')/1000
+  const marketClose=Date.parse(candidate?.close_time??'')/1000
+  const marketAge=qnow-(actualQuote?.market_observed_at??0)
+  const market=actualQuote&&!quote.isError&&actualQuote.market_fresh&&candidate&&
+    candidate.ticker.startsWith('KXBTC15M-')&&Number.isFinite(candidate.floor_strike)&&candidate.floor_strike>0&&
+    marketAge>=0&&marketAge<=15&&marketOpen<=qnow&&qnow<marketClose&&marketClose-marketOpen===900?candidate:null
+  const displayedTarget=chartTarget==='kalshi'?market?.floor_strike:selected.side?selectedRef:undefined
+  const displayedLabel=chartTarget==='kalshi'?'Objetivo Kalshi':'Referencia Coinbase'
   const bars=useMemo(()=>Array.isArray(candles.data)?candles.data.filter(c=>Number.isFinite(c.close)&&Number.isFinite(c.time)&&c.close>0).slice(-100):[],[candles.data])
   const last=bars[bars.length-1]
   const candlePeriod=interval==='1m'?60:interval==='5m'?300:900
@@ -84,17 +95,28 @@ export default function ProView(){
       <div className="pro-clock"><small><Clock3 size={14}/> CIERRE DEL INTERVALO</small><strong>{countdown(Math.ceil(end-now))}</strong></div>
     </section>
     <div className="pro-workspace">
-      <section className="pro-card pro-chart"><div className="pro-card-head"><div><h2>Bitcoin / USD</h2><strong className="pro-spot">{usd(spot)}</strong><small>{spot==null?'Precio en vivo no disponible':'Precio Coinbase · en vivo'}</small></div><div className="pro-tabs">{(['1m','5m','15m'] as const).map(t=><button key={t} type="button" aria-pressed={interval===t} onClick={()=>setIntervalView(t)}>{t}</button>)}</div></div>
+      <section className="pro-card pro-chart"><div className="pro-card-head"><div><h2>Bitcoin / USD</h2><small>Velas y volumen · Coinbase</small></div><div className="pro-tabs">{(['1m','5m','15m'] as const).map(t=><button key={t} type="button" aria-pressed={interval===t} onClick={()=>setIntervalView(t)}>{t}</button>)}</div></div>
+        <div className="pro-target-tabs" aria-label="Línea de referencia de la gráfica"><button type="button" aria-pressed={chartTarget==='kalshi'} onClick={()=>setChartTarget('kalshi')}>Objetivo Kalshi</button><button type="button" aria-pressed={chartTarget==='coinbase'} onClick={()=>setChartTarget('coinbase')}>Referencia Coinbase</button></div>
         {chartStale&&<p className="pro-notice" role="status">{bars.length?'Historial de velas atrasado':'Esperando velas de Coinbase'}</p>}
-        <div className="pro-chart-body"><BtcCandlestickChart candles={bars} viewKey={interval} showPatterns={false} targetPrice={selected.side?selectedRef:undefined} targetLabel="Referencia"/></div>
+        <div className="pro-chart-body"><BtcCandlestickChart candles={bars} viewKey={interval} showPatterns={false} targetPrice={displayedTarget} targetLabel={displayedLabel}/></div>
         <div className="pro-chart-footer"><span>Velas y volumen de Coinbase · gráfico UTC</span><span>Última vela (local): {last?time(last.time):'—'}</span></div>
+      </section>
+      <section className="pro-card pro-market" aria-label="Cotización Coinbase y contrato Kalshi">
+        <div className="pro-quote-section"><h2>BTC / USD · Coinbase</h2><strong className="pro-spot">{usd(spot)}</strong><small className={spot!=null?'pro-up':'pro-neutral'}>{spot==null?'Precio en vivo no disponible':actualQuote?.spot_source==='websocket'?'Datos WebSocket · Solo análisis':'Datos REST · Solo análisis'}</small></div>
+        <div className="pro-target-section">
+          <h2>PRECIO OBJETIVO KALSHI</h2><strong className="pro-strike">{usd(market?.floor_strike)}</strong>
+          <small>TIEMPO PARA EL CIERRE DEL CONTRATO</small>
+          <strong className={'pro-contract-clock '+(market&&marketClose-qnow<=60?'pro-down':'')}>{market?countdown(Math.ceil(marketClose-qnow)):'—'}</strong>
+          {!market&&<small className="pro-market-wait">Esperando contrato actualizado</small>}
+        </div>
+        <div className="pro-fixed-section"><h2>BTC · PREDICCIÓN FIJA 15M</h2><span>{selected.label} · {time(start)} – {time(end)}</span><strong className={directionClass(selected.side)}>{selected.side==='SUBE'?'↑ SUBE':selected.side==='BAJA'?'↓ BAJA':'EN ESPERA'}</strong><small>Resultado fijo hasta el cierre · Coinbase</small></div>
+        <p className="pro-market-note">El objetivo Kalshi es informativo; no influye en los motores. Kalshi liquida con el índice BRTI.</p>
       </section>
       <section className="pro-card pro-engines"><div className="pro-card-head"><h2>Motores de predicción</h2><small>Elige uno para ver su señal</small></div>
         <div className="pro-engine-labels"><span>Motor</span><span>Dirección</span><span>Acierto registrado*</span></div>
         {rows.map(r=><button className="pro-engine" type="button" key={r.id} aria-pressed={selected.id===r.id} onClick={()=>setFocus(r.id)}><span><b>{r.label}</b>{r.hint&&<small>{r.hint}</small>}</span><Direction value={r.side}/><span className="pro-result">{r.stats?.n?pct(r.stats.hits/r.stats.n):'—'}<small>{r.stats?.n?r.stats.hits+'/'+r.stats.n:'Sin cierres'}</small></span></button>)}
         <p>* Cierres observados por motor; las muestras pueden ser distintas. El panel V5 conserva las comparaciones emparejadas.</p>
       </section>
-    </div>
     <div className="pro-bottom">
       <section className="pro-card"><div className="pro-card-head"><h2><CheckCircle2 size={17}/> Historial V5</h2><small>Últimos {hist.length} cierres</small></div>
       <div className="pro-history">{hist.map(x=><span key={x.start} className={x.actual===x.directions.v5?'hit':'miss'} title={time(x.start)+' · '+(x.actual===x.directions.v5?'Acierto':'Error')} aria-label={time(x.start)+' '+(x.actual===x.directions.v5?'Acierto':'Error')}>{x.actual===x.directions.v5?'✓':'×'}</span>)}</div>
@@ -102,6 +124,7 @@ export default function ProView(){
       </section>
       <section className="pro-card"><div className="pro-card-head"><h2><BarChart3 size={17}/> Flujo de órdenes</h2><small>60 s anteriores a apertura</small></div>{buy!==undefined?<><div className="pro-flow"><i style={{width:(100*buy)+'%'}}/><i style={{flex:1}}/></div><div className="pro-flow-label"><b className="pro-up">Compras {pct(buy)}</b><b className="pro-down">Ventas {pct(1-buy)}</b></div><p>{flow?.trades} operaciones · Volumen {flow?.volume.toFixed(4)} BTC · Fijo en el intervalo</p></>:<p>Sin cobertura real de operaciones para este intervalo.</p>}</section>
       <section className="pro-card"><div className="pro-card-head"><h2><Activity size={17}/> Contexto de mercado</h2></div><div className="pro-context"><span>Volatilidad</span><strong>{adaptive?.context.regime??'—'}</strong><span>Tendencia</span><strong>{adaptive?.context.trend??'—'}</strong><span>DeepLOB</span><strong>{d?.book_target?d.book_count+' / '+d.book_target:'—'}</strong></div></section>
+    </div>
     </div>
     <footer>Solo análisis · Las señales se fijan por intervalo. No se ejecutan órdenes. El panel original y Oro permanecen disponibles en la barra superior.</footer>
   </div></main>
