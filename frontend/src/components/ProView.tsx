@@ -1,0 +1,108 @@
+import {useEffect,useMemo,useState} from 'react'
+import {useQuery} from '@tanstack/react-query'
+import {Activity,ArrowDownRight,ArrowUpRight,Clock3,BarChart3,CheckCircle2} from 'lucide-react'
+import {fetchBtcCandles,fetchLiveFeed,fetchHybridPrediction} from '../api'
+import {BtcCandlestickChart} from './BtcCandlestickChart'
+import './pro.css'
+
+type Side='SUBE'|'BAJA'
+type Stats={n:number;hits:number}
+type Call={start:number;end:number;made:number;reference:number;directions:Record<string,Side|undefined>;actual:Side|null;final:number|null}
+type AdaptiveCall={start:number;end:number;made:number;reference:number;components:Record<string,number>;scores:Record<string,number>;context:{regime:string;trend:string};flow:{imbalance:number;volume:number;trades:number}|null}
+type Status={status:string;server_at:number;updated:number;simulation:boolean;live:Call|null;history:Call[];stats:Record<string,Stats>;book_count:number;book_target:number;depth:string;adaptive?:{live:AdaptiveCall|null;stats:Record<string,Stats>};recovery?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null};blend?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null;n:number;hits:number}}
+type Row={id:string;label:string;side?:Side;up?:number;stats?:Stats;hint?:string}
+const cash=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'})
+const pct=(n:number)=>new Intl.NumberFormat('es-US',{minimumFractionDigits:1,maximumFractionDigits:1}).format(100*n)+' %'
+const usd=(n?:number|null)=>typeof n==='number'&&Number.isFinite(n)?cash.format(n):'—'
+const time=(n:number)=>new Date(n*1000).toLocaleTimeString('es-US',{hour:'numeric',minute:'2-digit'})
+const side=(p?:number):Side|undefined=>typeof p==='number'&&Number.isFinite(p)&&p>=0&&p<=1?p>=.5?'SUBE':'BAJA':undefined
+const validScore=(p?:number)=>typeof p==='number'&&Number.isFinite(p)&&p>=0&&p<=1?p:undefined
+const countdown=(n:number)=>[Math.floor(Math.max(0,n)/60),Math.max(0,n)%60].map(s=>String(s).padStart(2,'0')).join(':')
+const read=async():Promise<Status>=>{
+  const r=await fetch('/api/v5/status',{cache:'no-store',signal:AbortSignal.timeout(10000)})
+  if(!r.ok)throw Error('Estado no disponible')
+  return r.json()
+}
+const directionClass=(s?:Side)=>s==='SUBE'?'pro-up':s==='BAJA'?'pro-down':'pro-neutral'
+function Direction({value}:{value?:Side}){return <span className={directionClass(value)}>{value==='SUBE'?<ArrowUpRight size={16}/>:value==='BAJA'?<ArrowDownRight size={16}/>:null}{value??'—'}</span>}
+export default function ProView(){
+  const q=useQuery({queryKey:['coinbase-v5'],queryFn:read,refetchInterval:5000,retry:1})
+  const hybrid=useQuery({queryKey:['coinbase-hybrid'],queryFn:()=>fetchHybridPrediction('coinbase'),refetchInterval:5000,retry:1})
+  const quote=useQuery({queryKey:['btc-live-fallback'],queryFn:fetchLiveFeed,refetchInterval:1000,retry:false})
+  const [interval,setIntervalView]=useState<'1m'|'5m'|'15m'>('15m')
+  const candles=useQuery({queryKey:['btc-candles',interval,'1d'],queryFn:()=>fetchBtcCandles(interval,'1d'),refetchInterval:15000,retry:1})
+  const [focus,setFocus]=useState('v5')
+  const [tick,setTick]=useState(Date.now())
+  useEffect(()=>{const id=window.setInterval(()=>setTick(Date.now()),1000);return()=>window.clearInterval(id)},[])
+  const d=q.data
+  const now=d?d.server_at+Math.max(0,tick-q.dataUpdatedAt)/1000:tick/1000
+  const start=Math.floor(now/900)*900,end=start+900
+  const fresh=!!d&&!q.isError&&d.status==='ok'&&now-d.updated<=25
+  const live=fresh&&d.live&&d.live.start===start&&d.live.end===end&&d.live.made<=now?d.live:null
+  const a=d?.adaptive?.live
+  const adaptive=live&&a&&a.start===live.start&&a.end===live.end&&a.reference===live.reference&&a.made<=now?a:null
+  const fallback=fresh&&!live&&d?.recovery?.live?.start===start&&d.recovery.live.end===end&&d.recovery.live.made<=now?d.recovery.live:null
+  const h=hybrid.data
+  const matchH=!hybrid.isError&&h?.status==='ok'&&h.reference_time===start&&h.due===end&&h.horizon_seconds===900&&typeof h.generated_at==='number'&&h.generated_at>=start&&h.generated_at<start+60&&h.generated_at<=now
+  const hscore=matchH?validScore(h?.prediction?.up==null?undefined:h.prediction.up/100):undefined
+  const blend=fresh&&live&&d?.blend?.live?.start===start&&d.blend.live.end===end&&d.blend.live.reference===live.reference&&d.blend.live.made<=now?d.blend.live:null
+  const score=(k:string)=>validScore(adaptive?.scores[k])
+  const raw=(k:string)=>validScore(adaptive?.components[k])
+  const rows:Row[]=[
+    {id:'v5',label:'V5 principal',side:live?.directions.v5,up:raw('v5'),stats:d?.stats?.v5},
+    {id:'hybrid',label:'Híbrido Coinbase',side:side(hscore)??live?.directions.base,up:hscore??raw('hybrid'),stats:d?.stats?.base},
+    {id:'adaptive',label:'Consenso adaptativo',side:side(score('adaptive')),up:score('adaptive'),stats:d?.adaptive?.stats?.adaptive,hint:'Prueba'},
+    {id:'hybrid_adaptive',label:'Híbrido adaptativo',side:side(score('hybrid_adaptive')),up:score('hybrid_adaptive'),stats:d?.adaptive?.stats?.hybrid_adaptive,hint:'Prueba'},
+    {id:'blend',label:'V5 + Híbrido 50/50',side:blend?.direction,stats:d?.blend,hint:'Prueba'},
+    {id:'tcn',label:'TCN',side:side(score('tcn')),up:score('tcn'),stats:d?.adaptive?.stats?.tcn,hint:'Prueba'},
+    {id:'lstm',label:'LSTM',side:side(score('lstm')),up:score('lstm'),stats:d?.adaptive?.stats?.lstm,hint:'Prueba'},
+    {id:'xgb',label:'XGBoost',side:side(raw('xgb')),up:raw('xgb'),hint:'Prueba'},
+    {id:'pressure',label:'Presión por volumen',side:side(raw('pressure')),up:raw('pressure'),hint:'Prueba'},
+    {id:'depth',label:'DeepLOB',side:live?.directions.depth,up:raw('depth'),stats:d?.stats?.depth,hint:live?.directions.depth?'Prueba':d?.depth==='trial'?'Sin muestra':d?.book_target?d.book_count+' / '+d.book_target:'Esperando'},
+    ...(fallback?[{id:'backup',label:'V5 respaldo',side:fallback.direction,hint:'Prueba'}]:[])
+  ]
+  const selected=rows.find(r=>r.id===focus)??rows[0]
+  const selectedRef=selected.id==='hybrid'&&matchH?h?.reference_price:selected.id==='backup'?fallback?.reference:live?.reference
+  const selectedUp=selected.side&&side(selected.up)===selected.side?selected.up:undefined
+  const actualQuote=quote.data
+  const qnow=actualQuote?actualQuote.server_at+Math.max(0,tick-quote.dataUpdatedAt)/1000:now
+  const spot=actualQuote&&!quote.isError&&actualQuote.spot_fresh&&typeof actualQuote.spot_trade_at==='number'&&qnow-actualQuote.spot_trade_at>=0&&qnow-actualQuote.spot_trade_at<=12?actualQuote.spot:null
+  const bars=useMemo(()=>Array.isArray(candles.data)?candles.data.filter(c=>Number.isFinite(c.close)&&Number.isFinite(c.time)&&c.close>0).slice(-100):[],[candles.data])
+  const last=bars[bars.length-1]
+  const candlePeriod=interval==='1m'?60:interval==='5m'?300:900
+  const chartStale=candles.isError||!last||now-last.time>candlePeriod+120
+  const hist=(d?.history??[]).filter(x=>x.end<=now&&x.final!=null&&x.actual&&x.directions.v5).slice(0,20).reverse()
+  const hits=hist.filter(x=>x.actual===x.directions.v5).length
+  const flow=adaptive?.flow
+  const buy=flow&&Number.isFinite(flow.imbalance)&&Math.abs(flow.imbalance)<=1?(1+flow.imbalance)/2:undefined
+  return <main className="pro-shell"><div className="pro-wrap">
+    <div className="pro-heading"><div><span className="pro-eyebrow"><Activity size={14}/> COINBASE · BTC/USD</span><h1>Panel de predicción</h1></div><span className={'pro-status '+(fresh?'ready':'')}><i/>{fresh?'Datos actualizados':d?'Reconectando':'Conectando'}</span></div>
+    <section className="pro-hero pro-card" aria-label="Predicción de 15 minutos">
+      <div className="pro-period"><small>INTERVALO DE 15 MIN</small><b>{time(start)} – {time(end)}</b><span>{selected.label}</span></div>
+      <div className="pro-main-signal"><span className={directionClass(selected.side)}>{selected.side??'EN ESPERA'}</span><small>{selected.side?selectedRef?'Referencia '+usd(selectedRef):'Señal vigente':'Sin señal vigente'}</small></div>
+      <div className="pro-estimates"><div><small>SUBE</small><strong className="pro-up">{selectedUp===undefined?'—':pct(selectedUp)}</strong></div><div><small>BAJA O IGUAL</small><strong className="pro-down">{selectedUp===undefined?'—':pct(1-selectedUp)}</strong></div><span>Puntajes del modelo, no garantía</span></div>
+      <div className="pro-clock"><small><Clock3 size={14}/> CIERRE DEL INTERVALO</small><strong>{countdown(Math.ceil(end-now))}</strong></div>
+    </section>
+    <div className="pro-workspace">
+      <section className="pro-card pro-chart"><div className="pro-card-head"><div><h2>Bitcoin / USD</h2><strong className="pro-spot">{usd(spot)}</strong><small>{spot==null?'Precio en vivo no disponible':'Precio Coinbase · en vivo'}</small></div><div className="pro-tabs">{(['1m','5m','15m'] as const).map(t=><button key={t} type="button" aria-pressed={interval===t} onClick={()=>setIntervalView(t)}>{t}</button>)}</div></div>
+        {chartStale&&<p className="pro-notice" role="status">{bars.length?'Historial de velas atrasado':'Esperando velas de Coinbase'}</p>}
+        <div className="pro-chart-body"><BtcCandlestickChart candles={bars} viewKey={interval} showPatterns={false} targetPrice={selected.side?selectedRef:undefined} targetLabel="Referencia"/></div>
+        <div className="pro-chart-footer"><span>Velas y volumen de Coinbase · gráfico UTC</span><span>Última vela (local): {last?time(last.time):'—'}</span></div>
+      </section>
+      <section className="pro-card pro-engines"><div className="pro-card-head"><h2>Motores de predicción</h2><small>Elige uno para ver su señal</small></div>
+        <div className="pro-engine-labels"><span>Motor</span><span>Dirección</span><span>Acierto registrado*</span></div>
+        {rows.map(r=><button className="pro-engine" type="button" key={r.id} aria-pressed={selected.id===r.id} onClick={()=>setFocus(r.id)}><span><b>{r.label}</b>{r.hint&&<small>{r.hint}</small>}</span><Direction value={r.side}/><span className="pro-result">{r.stats?.n?pct(r.stats.hits/r.stats.n):'—'}<small>{r.stats?.n?r.stats.hits+'/'+r.stats.n:'Sin cierres'}</small></span></button>)}
+        <p>* Cierres observados por motor; las muestras pueden ser distintas. El panel V5 conserva las comparaciones emparejadas.</p>
+      </section>
+    </div>
+    <div className="pro-bottom">
+      <section className="pro-card"><div className="pro-card-head"><h2><CheckCircle2 size={17}/> Historial V5</h2><small>Últimos {hist.length} cierres</small></div>
+      <div className="pro-history">{hist.map(x=><span key={x.start} className={x.actual===x.directions.v5?'hit':'miss'} title={time(x.start)+' · '+(x.actual===x.directions.v5?'Acierto':'Error')} aria-label={time(x.start)+' '+(x.actual===x.directions.v5?'Acierto':'Error')}>{x.actual===x.directions.v5?'✓':'×'}</span>)}</div>
+      <div className="pro-history-stat"><div><small>Aciertos</small><b className="pro-up">{hits}</b></div><div><small>Errores</small><b className="pro-down">{hist.length-hits}</b></div><div><small>Precisión</small><b>{hist.length?pct(hits/hist.length):'—'}</b></div></div>
+      </section>
+      <section className="pro-card"><div className="pro-card-head"><h2><BarChart3 size={17}/> Flujo de órdenes</h2><small>60 s anteriores a apertura</small></div>{buy!==undefined?<><div className="pro-flow"><i style={{width:(100*buy)+'%'}}/><i style={{flex:1}}/></div><div className="pro-flow-label"><b className="pro-up">Compras {pct(buy)}</b><b className="pro-down">Ventas {pct(1-buy)}</b></div><p>{flow?.trades} operaciones · Volumen {flow?.volume.toFixed(4)} BTC · Fijo en el intervalo</p></>:<p>Sin cobertura real de operaciones para este intervalo.</p>}</section>
+      <section className="pro-card"><div className="pro-card-head"><h2><Activity size={17}/> Contexto de mercado</h2></div><div className="pro-context"><span>Volatilidad</span><strong>{adaptive?.context.regime??'—'}</strong><span>Tendencia</span><strong>{adaptive?.context.trend??'—'}</strong><span>DeepLOB</span><strong>{d?.book_target?d.book_count+' / '+d.book_target:'—'}</strong></div></section>
+    </div>
+    <footer>Solo análisis · Las señales se fijan por intervalo. No se ejecutan órdenes. El panel original y Oro permanecen disponibles en la barra superior.</footer>
+  </div></main>
+}
