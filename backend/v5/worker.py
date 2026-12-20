@@ -12,7 +12,7 @@ from sqlalchemy import create_engine
 
 from backend.btcmarket import coinbase_windows as windows
 from . import ROOT, STEP, BOOK_TARGET
-from . import coinbase, depth, journal, models, parallel, recovery, adaptive, sequence
+from . import coinbase, depth, journal, models, parallel, recovery, adaptive, sequence, v6
 from .models import DAY
 
 log = logging.getLogger("coinbase.v5")
@@ -40,6 +40,11 @@ class Experiment:
         self.sequence_model = None
         self.sequence_input = None
         self.books = deque(maxlen=80)
+        self.v6 = None
+        try:
+            self.v6 = v6.Experiment(db,source,self.books)
+        except Exception:
+            log.exception("V6 initialization unavailable")
         self.state = {"training":"loading","annual":"loading","depth":"collecting",
                       "hour_model":"loading"}
         self.errors = {}
@@ -54,6 +59,11 @@ class Experiment:
             data["adaptive"] = adaptive.summarize(self.db,now)
         except Exception:
             log.exception("Optional comparison report unavailable")
+        try:
+            if self.v6 is not None:
+                data["v6"] = self.v6.summary(now)
+        except Exception:
+            log.exception("V6 report unavailable")
         data.update(self.state,updated=now, issues=list(self.errors),
                     latest_book=self.books[-1][0] if self.books else None,
                     depth_samples=len(self.books))
@@ -374,11 +384,16 @@ class Experiment:
                           depth_validation={k:v for k,v in run.items() if k!="model"} if run else None)
         return DAY
 
+    async def open_v6(self):
+        return await self.v6.open(self.sequence_input)
+
     async def serve(self):
         await asyncio.gather(*(self.run(key,fn,retry) for key,fn,retry in [
             ("signal",self.opening,3),("baseline",self.match,8),("results",self.settle,20),
             ("coverage",self.monitor,15),("training",self.train,90),("annual",self.backfill,20),("book",self.collect,5),
-            ("depth",self.train_depth,1800),("adaptive",self.adapt,5),("sequence",self.train_sequence,90),("status",self.publish,3)]))
+            ("depth",self.train_depth,1800),("adaptive",self.adapt,5),("sequence",self.train_sequence,90),("status",self.publish,3),
+            ] + ([("v6",self.open_v6,3),("v6_collect",self.v6.collect,15),
+            ("v6_results",self.v6.settle,20),("v6_train",self.v6.train,120)] if self.v6 else [])))
 
 
 async def main():

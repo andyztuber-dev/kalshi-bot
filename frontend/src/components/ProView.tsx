@@ -9,7 +9,8 @@ type Side='SUBE'|'BAJA'
 type Stats={n:number;hits:number}
 type Call={start:number;end:number;made:number;reference:number;directions:Record<string,Side|undefined>;actual:Side|null;final:number|null}
 type AdaptiveCall={start:number;end:number;made:number;reference:number;components:Record<string,number>;scores:Record<string,number>;context:{regime:string;trend:string};flow:{imbalance:number;volume:number;trades:number}|null}
-type Status={status:string;server_at:number;updated:number;simulation:boolean;live:Call|null;history:Call[];stats:Record<string,Stats>;book_count:number;book_target:number;depth:string;adaptive?:{live:AdaptiveCall|null;stats:Record<string,Stats>};recovery?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null};blend?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null;n:number;hits:number}}
+type V6Call={start:number;end:number;made:number;reference:number;score:number;transformer_score?:number;mode:string;features:Record<string,number>}
+type Status={status:string;server_at:number;updated:number;simulation:boolean;live:Call|null;history:Call[];stats:Record<string,Stats>;book_count:number;book_target:number;depth:string;v6?:{live:V6Call|null;stats:Stats;transformer_stats?:Stats;min_micro:number;coverage:Record<string,number>};adaptive?:{live:AdaptiveCall|null;stats:Record<string,Stats>};recovery?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null};blend?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null;n:number;hits:number}}
 type Row={id:string;label:string;side?:Side;up?:number;stats?:Stats;hint?:string}
 const cash=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'})
 const pct=(n:number)=>new Intl.NumberFormat('es-US',{minimumFractionDigits:1,maximumFractionDigits:1}).format(100*n)+' %'
@@ -47,10 +48,13 @@ export default function ProView(){
   const matchH=!hybrid.isError&&h?.status==='ok'&&h.reference_time===start&&h.due===end&&h.horizon_seconds===900&&typeof h.generated_at==='number'&&h.generated_at>=start&&h.generated_at<start+60&&h.generated_at<=now
   const hscore=matchH?validScore(h?.prediction?.up==null?undefined:h.prediction.up/100):undefined
   const blend=fresh&&live&&d?.blend?.live?.start===start&&d.blend.live.end===end&&d.blend.live.reference===live.reference&&d.blend.live.made<=now?d.blend.live:null
+  const v6=fresh&&d?.v6?.live?.start===start&&d.v6.live.end===end&&d.v6.live.made<=now?d.v6.live:null
   const score=(k:string)=>validScore(adaptive?.scores[k])
   const raw=(k:string)=>validScore(adaptive?.components[k])
   const rows:Row[]=[
     {id:'v5',label:'V5 principal',side:live?.directions.v5,up:raw('v5'),stats:d?.stats?.v5},
+    {id:'v6',label:'V6 Coinbase',side:side(v6?.score),up:validScore(v6?.score),stats:d?.v6?.stats,hint:v6?.mode==='micro'?'Prueba · flujo validado':'Prueba · atención de precio'},
+    {id:'v6_transformer',label:'V6 · Transformer',side:side(v6?.transformer_score),up:validScore(v6?.transformer_score),stats:d?.v6?.transformer_stats,hint:'Prueba independiente'},
     {id:'hybrid',label:'Híbrido Coinbase',side:side(hscore)??live?.directions.base,up:hscore??raw('hybrid'),stats:d?.stats?.base},
     {id:'adaptive',label:'Consenso adaptativo',side:side(score('adaptive')),up:score('adaptive'),stats:d?.adaptive?.stats?.adaptive,hint:'Prueba'},
     {id:'hybrid_adaptive',label:'Híbrido adaptativo',side:side(score('hybrid_adaptive')),up:score('hybrid_adaptive'),stats:d?.adaptive?.stats?.hybrid_adaptive,hint:'Prueba'},
@@ -63,7 +67,7 @@ export default function ProView(){
     ...(fallback?[{id:'backup',label:'V5 respaldo',side:fallback.direction,hint:'Prueba'}]:[])
   ]
   const selected=rows.find(r=>r.id===focus)??rows[0]
-  const selectedRef=selected.id==='hybrid'&&matchH?h?.reference_price:selected.id==='backup'?fallback?.reference:live?.reference
+  const selectedRef=(selected.id==='v6'||selected.id==='v6_transformer')?v6?.reference:selected.id==='hybrid'&&matchH?h?.reference_price:selected.id==='backup'?fallback?.reference:live?.reference
   const selectedUp=selected.side&&side(selected.up)===selected.side?selected.up:undefined
   const actualQuote=quote.data
   const qnow=actualQuote?actualQuote.server_at+Math.max(0,tick-quote.dataUpdatedAt)/1000:now
