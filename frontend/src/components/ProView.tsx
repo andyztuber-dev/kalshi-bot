@@ -33,7 +33,7 @@ export default function ProView(){
   const quote=useQuery({queryKey:['btc-live-fallback'],queryFn:fetchLiveFeed,refetchInterval:1000,retry:false})
   const [interval,setIntervalView]=useState<'1m'|'5m'|'15m'>('15m')
   const candles=useQuery({queryKey:['btc-candles',interval,'1d'],queryFn:()=>fetchBtcCandles(interval,'1d'),refetchInterval:15000,retry:1})
-  const [focus,setFocus]=useState('v5')
+  const [focus,setFocus]=useState('v6')
   const [chartTarget,setChartTarget]=useState<'kalshi'|'coinbase'>('kalshi')
   const [tick,setTick]=useState(Date.now())
   useEffect(()=>{const id=window.setInterval(()=>setTick(Date.now()),1000);return()=>window.clearInterval(id)},[])
@@ -53,8 +53,8 @@ export default function ProView(){
   const score=(k:string)=>validScore(adaptive?.scores[k])
   const raw=(k:string)=>validScore(adaptive?.components[k])
   const rows:Row[]=[
-    {id:'v5',label:'V5 principal',side:live?.directions.v5,up:raw('v5'),stats:d?.stats?.v5},
     {id:'v6',label:'V6 Coinbase',side:side(v6?.score),up:validScore(v6?.score),stats:d?.v6?.stats,hint:v6?.mode==='micro'?'Prueba · flujo validado':'Prueba · atención de precio'},
+    {id:'v5',label:'V5 principal',side:live?.directions.v5,up:raw('v5'),stats:d?.stats?.v5},
     {id:'v6_transformer',label:'V6 · Transformer',side:side(v6?.transformer_score),up:validScore(v6?.transformer_score),stats:d?.v6?.transformer_stats,hint:'Prueba independiente'},
     {id:'hybrid',label:'Híbrido Coinbase',side:side(hscore)??live?.directions.base,up:hscore??raw('hybrid'),stats:d?.stats?.base},
     {id:'adaptive',label:'Consenso adaptativo',side:side(score('adaptive')),up:score('adaptive'),stats:d?.adaptive?.stats?.adaptive,hint:'Prueba'},
