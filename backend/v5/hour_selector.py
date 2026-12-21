@@ -79,7 +79,7 @@ def open_call(db,now,clock=None):
     return r.rowcount==1
 
 def summary(db,now,table="hour_selector_calls"):
-    if table not in ("hour_selector_calls","weighted_hour_calls"):raise ValueError("unknown selector journal")
+    if table not in ("hour_selector_calls","weighted_hour_calls","historical_hour_calls"):raise ValueError("unknown selector journal")
     latest=[];n=hits=base_hits=0;loss=base_loss=0.;live=None;chosen={}
     for r in db.execute(f"""SELECT h.*,v.final,v.checked,v.reference vr,v.data vd
             FROM {table} h JOIN v6_calls v USING(t) WHERE h.made<=? ORDER BY h.t DESC""",(now,)):
