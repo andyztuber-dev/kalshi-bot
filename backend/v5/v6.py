@@ -147,7 +147,7 @@ def fit_micro(rows,cutoff):
     if len(train)<MIN_TRAIN-2:
         return None
     count=Counter(k for _,_,d,_ in train for k in d["features"])
-    keys=sorted(k for k,n in count.items() if n>=100)
+    keys=sorted(k for k,n in count.items() if n>=100 and not k.startswith(("kraken_","binance_us_")))
     if not keys:return None
     def mat(rs):
         return np.array([[d["price_score"]]+[d["features"].get(k,np.nan) for k in keys] for _,_,d,_ in rs])
@@ -183,7 +183,7 @@ def fit_joint(rows,cutoff):
     test=rows[split:]
     if len(train)<MIN_TRAIN-2:return None
     counts=Counter(k for _,_,d,_ in train for k in d["features"])
-    keys=sorted(k for k,n in counts.items() if n>=100)
+    keys=sorted(k for k,n in counts.items() if n>=100 and not k.startswith(("kraken_","binance_us_")))
     if not keys:return None
     def matrix(rs):
         return np.asarray([[d["price_score"]]+[d["features"].get(k,np.nan) for k in keys] for _,_,d,_ in rs])
@@ -254,10 +254,13 @@ class Experiment:
 
     async def open(self,cache):
         now=time.time();t=int(now//STEP)*STEP
-        if now<t+25:return t+25-now
+        if now<t+2:return t+2-now
         if now>=t+58 or self.db.execute("SELECT 1 FROM v6_calls WHERE t=?",(t,)).fetchone():
-            return max(1,t+STEP+25-now)
+            return max(1,t+STEP+2-now)
         if self.seed["asof"]>t:return 60
+        main=self.db.execute("SELECT data FROM calls WHERE t=?",(t,)).fetchone()
+        if now<t+25 and not main:
+            return .25
         if cache and cache[0]==t:
             recent=cache[1]
         else:
@@ -266,13 +269,17 @@ class Experiment:
         recent=windows.clean(recent,t-300*60,t,60)
         if not recent or recent[-1][0]!=t-60:return 3
         ref=float(recent[-1][4])
+        if main:
+            ref=float(json.loads(main["data"])["reference"])
         prices={r[0]+60:r[4] for r in recent if (r[0]+60)%STEP==0}
+        prices[t]=ref
         x=tokens(prices,t)
         if x is None:
             async with coinbase.client() as c:
                 quarters=await windows.candles(c,t-17*STEP,t,STEP)
             prices.update({r[0]+STEP:r[4] for r in quarters if r[0]+STEP<t})
-            x=tokens(prices,t)
+            prices[t]=ref
+        x=tokens(prices,t)
         if x is None:return 3
         attention=score(self.seed,x)
         transformer=v6_transformer.predict(self.seed["transformer"],x) if self.seed.get("transformer") else None
@@ -326,7 +333,7 @@ class Experiment:
                 with self.db:
                     for h in (1,3,5):
                         if t+h*60 in prices:self.db.execute("INSERT OR IGNORE INTO v6_aux VALUES(?,?,?,?)",(t,h,prices[t+h*60],time.time()))
-                    if t+STEP in prices:self.db.execute("UPDATE v6_calls SET final=?,checked=? WHERE t=? AND final IS NULL",(prices[t+STEP],time.time() ,t))
+                    if t+STEP in prices and not self.db.execute("SELECT 1 FROM calls WHERE t=?",(t,)).fetchone():self.db.execute("UPDATE v6_calls SET final=?,checked=? WHERE t=? AND final IS NULL",(prices[t+STEP],time.time() ,t))
             except Exception:pass
         return 20
 

@@ -1,5 +1,5 @@
 import {useMemo,useState} from 'react'
-import {hourKey,hourlyRanking,type HourlyIndividual} from './hourlyPerformance'
+import {sampleConfidence,hourKey,hourlyRanking,type HourlyIndividual} from './hourlyPerformance'
 import './hourly-day.css'
 
 import {motorNames as names} from './hourlyPerformance'
@@ -20,11 +20,11 @@ export default function HourlyDay({now,data,fresh}:{now:number;data?:HourlyIndiv
         return <tbody key={hour}>
           <tr className={hour===current?'pro-day-current':undefined}>
             <td><button aria-expanded={expanded} type="button" onClick={()=>setOpen(expanded?null:hour)} title={'Ver motores de '+label}>{label} <span aria-hidden="true">{expanded?'▾':'▸'}</span></button></td>
-            <td>{best?names[best.id]??best.id:rank.length?'Muestra corta':'Sin datos'}</td>
+            <td>{best?names[best.id]??best.id:rank.length?'Muestra corta':'Sin datos'}{best&&<small style={{display:'block'}}>Confianza por muestra · {sampleConfidence(best.n)}</small>}</td>
             <td>{best?.n??'—'}</td><td>{best?.hits??'—'}</td><td className={best?'pro-day-precision':undefined}>{best?(best.precision*100).toFixed(1)+'%':'—'}</td>
           </tr>
           {expanded&&<tr className="pro-day-expanded"><td colSpan={5}>
-            {rank.length?<table aria-label={'Todos los motores de '+label}><thead><tr><th>Motor</th><th>Pred.</th><th>Aciertos</th><th>Precisión</th></tr></thead><tbody>{rank.map(r=><tr key={r.id}><td>{names[r.id]??r.id}{r.n<4&&<small> · muestra corta</small>}</td><td>{r.n}</td><td>{r.hits}</td><td>{(r.precision*100).toFixed(1)}%</td></tr>)}</tbody></table>:<span>Sin predicciones cerradas en este horario.</span>}
+            {rank.length?<table aria-label={'Todos los motores de '+label}><thead><tr><th>Motor</th><th>Pred.</th><th>Aciertos</th><th>Precisión</th></tr></thead><tbody>{rank.map(r=><tr key={r.id}><td>{names[r.id]??r.id}{r.n<4&&<small> · muestra corta</small>}<small> · {sampleConfidence(r.n)}</small></td><td>{r.n}</td><td>{r.hits}</td><td>{(r.precision*100).toFixed(1)}%</td></tr>)}</tbody></table>:<span>Sin predicciones cerradas en este horario.</span>}
           </td></tr>}
         </tbody>
       })}

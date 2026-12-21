@@ -102,7 +102,7 @@ def hourly_individual(db,now):
         if direction in ("SUBE","BAJA"):add(t,int(r["final"]>c["reference"]),{"backup":int(direction=="SUBE")})
     return {"timezone":tz.key,"models":models,"cohort":"individual; dates and denominators differ"}
 
-def summarize(db,now,window_days=30):
+def matched(db,now,window_days=30):
     rows=[]; excluded={"unsettled":0,"reference_or_close_mismatch":0,"missing_scores":0,"timing":0}
     for r in db.execute("""SELECT v.t,v.made vm,v.reference,v.final vf,v.checked vc,v.data vd,
                 c.made cm,c.data cd,c.base,c.final cf,c.checked cc,a.made am,a.data ad,b.score blend,b.made bm
@@ -128,10 +128,19 @@ def summarize(db,now,window_days=30):
                "flow":raw.get("flow"),"blend":r["blend"] if r["bm"] is not None and t<=r["bm"]<t+60 else None}
         scores.update({k:p for k,p in extra.items() if valid(p)})
         rows.append({"t":t,"y":int(r["vf"]>r["reference"]),"scores":scores,
-                     "regime":a.get("context",{}).get("regime","unknown"),"features":v.get("features",{})})
+                     "trend":a.get("context",{}).get("trend","unknown"),"regime":a.get("context",{}).get("regime","unknown"),"features":v.get("features",{})})
+    return rows,excluded
+
+def summarize(db,now,window_days=30):
+    rows,excluded=matched(db,now,window_days)
+    differences=db.execute("""SELECT sum(json_extract(c.data,'$.reference') IS NOT v.reference),
+            sum(c.final!=v.final) FROM calls c JOIN v6_calls v USING(t) JOIN adaptive_calls a USING(t)
+            WHERE c.t>=? AND c.t+900<=? AND c.final IS NOT NULL AND v.final IS NOT NULL
+            AND max(c.checked,v.checked)<=?""",(now-window_days*86400 if window_days is not None else 0,now,now)).fetchone()
     challenger=[r for r in rows if "regime_candidate" in r["scores"]]
     recent=rows[:20]
     return {"window_days":window_days,"asof":now,"weak_margin":WEAK_MARGIN,"excluded":excluded,
+            "mismatches":{"reference":differences[0] or 0,"close":differences[1] or 0},
             "all":report(rows),"last20":report(recent),"hourly_votes":hourly_votes(rows),"hourly_individual":hourly_individual(db,now),
             "regime_candidate":report(challenger,("v6","regime_candidate")),
             "optional_pairs":{k:report([r for r in rows if k in r["scores"]],("v6",k)) for k in OPTIONAL},

@@ -17,3 +17,6 @@ export function hourlyRanking(data:HourlyIndividual|undefined,hour:string){
 export const hourlyLeaders=(ranking:ReturnType<typeof hourlyRanking>)=>ranking.filter(r=>r.n>=4).slice(0,3)
 
 export const motorNames:Record<string,string>={v5:'V5 principal',v6:'V6 Coinbase',transformer:'V6 · Transformer',hybrid:'Híbrido Coinbase',adaptive:'Consenso adaptativo',hybrid_adaptive:'Híbrido adaptativo',blend:'V5 + Híbrido 50/50',tcn:'TCN',lstm:'LSTM',xgb:'XGBoost',pressure:'Presión por volumen',depth:'DeepLOB',regime_candidate:'V6 Régimen',cat:'CatBoost',mix:'30 y 365 días',backup:'V5 respaldo',three:'3 motores',four:'4 motores',five:'5 con DeepLOB',flow:'Flujo de órdenes'}
+
+
+export const sampleConfidence=(n:number)=>n<20?'Muy baja':n<50?'Baja':n<100?'Moderada':n<300?'Mayor':'Muestra amplia'

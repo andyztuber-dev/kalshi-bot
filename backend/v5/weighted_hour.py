@@ -41,7 +41,7 @@ def select(scores,audit,hour):
 
 def open_call(db,now,clock=None):
     t=int(now//STEP)*STEP
-    if not t+35<=now<t+60:return False
+    if not hour_selector.ready(db,t,now):return False
     if db.execute("SELECT 1 FROM weighted_hour_calls WHERE t=?",(t,)).fetchone():return False
     opening=hour_selector.opening_scores(db,t,now)
     if opening is None:return False

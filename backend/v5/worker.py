@@ -12,7 +12,7 @@ from sqlalchemy import create_engine
 
 from backend.btcmarket import coinbase_windows as windows
 from . import ROOT, STEP, BOOK_TARGET
-from . import coinbase, depth, journal, models, parallel, recovery, adaptive, sequence, v6, paired_audit, hour_selector, weighted_hour, historical_hour
+from . import coinbase, depth, journal, models, parallel, recovery, adaptive, sequence, v6, paired_audit, hour_selector, weighted_hour, historical_hour, v7
 from .models import DAY
 
 log = logging.getLogger("coinbase.v5")
@@ -44,6 +44,12 @@ class Experiment:
         hour_selector.init(db)
         weighted_hour.init(db)
         historical_hour.init(db)
+        self.v7_ready = False
+        try:
+            v7.init(db)
+            self.v7_ready = True
+        except Exception:
+            log.exception("V7 backup or initialization failed")
         try:
             self.v6 = v6.Experiment(db,source,self.books)
         except Exception:
@@ -83,6 +89,11 @@ class Experiment:
             data["historical_hour"] = historical_hour.summary(self.db,now)
         except Exception:
             log.exception("Historical hourly selector report unavailable")
+        if self.v7_ready:
+            try:
+                data["v7"] = v7.summary(self.db, now)
+            except Exception:
+                log.exception("V7 comparison unavailable")
         data.update(self.state,updated=now, issues=list(self.errors),
                     latest_book=self.books[-1][0] if self.books else None,
                     depth_samples=len(self.books))
@@ -107,7 +118,7 @@ class Experiment:
         temp = ROOT/"status.tmp"
         temp.write_text(json.dumps(self.snapshot(),allow_nan=False))
         temp.replace(ROOT/"status.json")
-        return 3
+        return .75 if time.time()%STEP<10 else 3
 
     async def train(self):
         now = time.time()
@@ -256,15 +267,15 @@ class Experiment:
         now=time.time()
         t=boundary(now)
         # Allow the existing opening calculations to finish, without gating them.
-        if now<t+20:
-            return t+20-now
+        if now<t+3:
+            return t+3-now
         if now>=t+60 or self.db.execute("SELECT 1 FROM adaptive_calls WHERE t=?",(t,)).fetchone():
-            return max(1,t+STEP+20-now)
+            return max(1,t+STEP+3-now)
         row=self.db.execute("SELECT * FROM calls WHERE t=?",(t,)).fetchone()
         if not row:
             if now<t+55:
-                return 2
-            return max(1,t+STEP+20-now)
+                return .5
+            return max(1,t+STEP+3-now)
         d=json.loads(row["data"])
         raw={"v5":d["v5"]}
         if "depth" in d:
@@ -283,6 +294,8 @@ class Experiment:
                 raw["hybrid"]=journal.check_base(p,t,d["reference"])
         except Exception:
             log.warning("Adaptive hybrid input temporarily unavailable")
+        if now<t+20 and (not payload or (self.trial is not None and not trial)):
+            return .5
         context={"regime":"unknown","trend":"unknown"}
         try:
             cache=self.sequence_input
@@ -299,7 +312,7 @@ class Experiment:
             log.exception("Optional sequence inference unavailable")
         if adaptive.save(self.db,t,time.time(),raw,context,adaptive.read_flow(payload),clock=time.time):
             log.info("Adaptive Coinbase scores fixed %s",t)
-        return max(1,t+STEP+20-time.time())
+        return max(1,t+STEP+3-time.time())
 
     async def train_sequence(self):
         path=ROOT/"sequence.json"
@@ -347,7 +360,9 @@ class Experiment:
                     parallel.combine(self.db,t,observed)
                 except Exception:
                     log.exception("Optional ensemble unavailable")
-        return 4 if now%STEP<90 else min(90,max(2,boundary(now)+STEP+6-now))
+        if now%STEP<7:
+            return .5
+        return 4 if now%STEP<90 else min(90,max(.25,boundary(now)+STEP+2.5-now))
 
     async def settle(self):
         now = time.time()
@@ -369,6 +384,10 @@ class Experiment:
             if rows:
                 journal.settle(self.db,t,rows[-1][4],time.time())
                 self.next_check.pop(t,None)
+                with self.db:
+                    self.db.execute("""UPDATE v6_calls SET final=(SELECT final FROM calls WHERE t=?),
+                        checked=(SELECT checked FROM calls WHERE t=?) WHERE t=? AND final IS NULL
+                        AND EXISTS(SELECT 1 FROM calls WHERE t=? AND final IS NOT NULL)""",(t,t,t,t))
         if error is not None:
             raise error
         return 5
@@ -406,37 +425,22 @@ class Experiment:
     async def open_v6(self):
         return await self.v6.open(self.sequence_input)
 
-    async def select_hour(self):
-        now=time.time();t=boundary(now)
-        if now<t+35:return t+35-now
-        if now>=t+60:return max(1,t+STEP+35-now)
-        if hour_selector.open_call(self.db,now,clock=time.time):
-            return max(1,t+STEP+35-time.time())
-        return 2
-
-    async def select_weighted_hour(self):
-        now=time.time();t=boundary(now)
-        if now<t+35:return t+35-now
-        if now>=t+60:return max(1,t+STEP+35-now)
-        if weighted_hour.open_call(self.db,now,clock=time.time):
-            return max(1,t+STEP+35-time.time())
-        return 2
-
-    async def select_historical_hour(self):
-        now=time.time();t=boundary(now)
-        if now<t+35:return t+35-now
-        if now>=t+60:return max(1,t+STEP+35-now)
-        if historical_hour.open_call(self.db,now,clock=time.time):
-            return max(1,t+STEP+35-time.time())
-        return 2
+    async def select(self, module):
+        now = time.time()
+        t = boundary(now)
+        if now<t+4:
+            return t+4-now
+        if now>=t+60 or module.open_call(self.db,now,clock=time.time):
+            return max(.25,t+STEP+4-time.time())
+        return .5 if now<t+10 else 1
 
     async def serve(self):
         await asyncio.gather(*(self.run(key,fn,retry) for key,fn,retry in [
             ("signal",self.opening,3),("baseline",self.match,8),("results",self.settle,20),
             ("coverage",self.monitor,15),("training",self.train,90),("annual",self.backfill,20),("book",self.collect,5),
-            ("depth",self.train_depth,1800),("adaptive",self.adapt,5),("sequence",self.train_sequence,90),("status",self.publish,3),("hour_selector",self.select_hour,3),("weighted_hour",self.select_weighted_hour,3),
-            ("historical_hour",self.select_historical_hour,3),
-            ] + ([("v6",self.open_v6,3),("v6_collect",self.v6.collect,15),
+            ("depth",self.train_depth,1800),("adaptive",self.adapt,5),("sequence",self.train_sequence,90),("status",self.publish,3),("hour_selector",lambda:self.select(hour_selector),3),("weighted_hour",lambda:self.select(weighted_hour),3),
+            ("historical_hour",lambda:self.select(historical_hour),3),
+            ] + ([("v7",lambda:self.select(v7),3)] if self.v7_ready else []) + ([("v6",self.open_v6,3),("v6_collect",self.v6.collect,15),
             ("v6_results",self.v6.settle,20),("v6_train",self.v6.train,120)] if self.v6 else [])))
 
 

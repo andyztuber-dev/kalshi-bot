@@ -60,9 +60,25 @@ def opening_scores(db,t,now):
             if c["bm"] is not None and c["bm"]<=now:scores["blend"]=c["blend"]
     return ref,scores
 
+def ready(db,t,now):
+    # Early publication only when the full normal cohort is already fixed.
+    if not t+4 <= now < t+60:
+        return False
+    if now >= t+35:
+        return True
+    return db.execute("""SELECT 1 FROM calls c JOIN v6_calls v USING(t)
+        JOIN adaptive_calls a USING(t) JOIN blend_calls b USING(t)
+        WHERE c.t=? AND c.base IS NOT NULL AND max(c.made,v.made,a.made,b.made)<=?
+        AND v.reference=json_extract(c.data,'$.reference')
+        AND json_extract(a.data,'$.raw.hybrid') IS NOT NULL
+        AND json_extract(a.data,'$.raw.tcn') IS NOT NULL
+        AND json_extract(a.data,'$.raw.lstm') IS NOT NULL
+        AND json_extract(a.data,'$.raw.xgb') IS NOT NULL
+        AND json_extract(a.data,'$.raw.pressure') IS NOT NULL""",(t,now)).fetchone() is not None
+
 def open_call(db,now,clock=None):
     t=int(now//STEP)*STEP
-    if not t+35<=now<t+60:return False
+    if not ready(db,t,now):return False
     if db.execute("SELECT 1 FROM hour_selector_calls WHERE t=?",(t,)).fetchone():return False
     opening=opening_scores(db,t,now)
     if opening is None:return False
@@ -79,7 +95,7 @@ def open_call(db,now,clock=None):
     return r.rowcount==1
 
 def summary(db,now,table="hour_selector_calls"):
-    if table not in ("hour_selector_calls","weighted_hour_calls","historical_hour_calls"):raise ValueError("unknown selector journal")
+    if table not in ("hour_selector_calls","weighted_hour_calls","historical_hour_calls","v7_calls"):raise ValueError("unknown selector journal")
     latest=[];n=hits=base_hits=0;loss=base_loss=0.;live=None;chosen={}
     for r in db.execute(f"""SELECT h.*,v.final,v.checked,v.reference vr,v.data vd
             FROM {table} h JOIN v6_calls v USING(t) WHERE h.made<=? ORDER BY h.t DESC""",(now,)):
