@@ -2,7 +2,7 @@ import {useMemo,useState} from 'react'
 import {hourKey,hourlyRanking,type HourlyIndividual} from './hourlyPerformance'
 import './hourly-day.css'
 
-const names:Record<string,string>={v5:'V5 principal',v6:'V6 Coinbase',transformer:'V6 · Transformer',hybrid:'Híbrido Coinbase',adaptive:'Consenso adaptativo',hybrid_adaptive:'Híbrido adaptativo',blend:'V5 + Híbrido 50/50',tcn:'TCN',lstm:'LSTM',xgb:'XGBoost',pressure:'Presión por volumen',depth:'DeepLOB',regime_candidate:'V6 Régimen',cat:'CatBoost',mix:'30 y 365 días',backup:'V5 respaldo',three:'3 motores',four:'4 motores',five:'5 con DeepLOB',flow:'Flujo de órdenes'}
+import {motorNames as names} from './hourlyPerformance'
 export default function HourlyDay({now,data,fresh}:{now:number;data?:HourlyIndividual;fresh:boolean}){
   const current=hourKey(now)
   const [open,setOpen]=useState<string|null>(null)
