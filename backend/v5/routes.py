@@ -67,3 +67,17 @@ def status(response: Response):
         if live and (not fresh or not live["start"]<=now<live["end"]):
             section["live"] = None
     return current
+
+
+@router.get("/history-panel")
+def history_panel_report(response: Response, day: str = None, compare: str = None):
+    from sqlite3 import Error
+    from fastapi import HTTPException
+    from . import history_panel
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return history_panel.report(ROOT,time.time(),day,compare)
+    except ValueError:
+        raise HTTPException(status_code=400,detail="Fecha no disponible")
+    except Error:
+        raise HTTPException(status_code=503,detail="Preparando archivo diario")

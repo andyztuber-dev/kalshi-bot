@@ -1,3 +1,4 @@
+import HistoryPanel from './HistoryPanel'
 import {useEffect,useMemo,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {Trophy,Activity,ArrowDownRight,ArrowUpRight,Clock3,BarChart3,CheckCircle2} from 'lucide-react'
@@ -286,6 +287,7 @@ export default function ProView(){
       </section>
     <div className="pro-bottom">
       <Comparison v7={d?.v7} mismatch={d?.paired_audit?.mismatches} common={d?.historical_hour?.common}/>
+      <HistoryPanel/>
       <section className="pro-card"><div className="pro-card-head"><h2><CheckCircle2 size={17}/> Historial V5</h2><small>Últimos {hist.length} cierres</small></div>
       <div className="pro-history">{hist.map(x=><span key={x.start} className={x.actual===x.directions.v5?'hit':'miss'} title={time(x.start)+' · '+(x.actual===x.directions.v5?'Acierto':'Error')} aria-label={time(x.start)+' '+(x.actual===x.directions.v5?'Acierto':'Error')}>{x.actual===x.directions.v5?'✓':'×'}</span>)}</div>
       <div className="pro-history-stat"><div><small>Aciertos</small><b className="pro-up">{hits}</b></div><div><small>Errores</small><b className="pro-down">{hist.length-hits}</b></div><div><small>Precisión</small><b>{hist.length?pct(hits/hist.length):'—'}</b></div></div>

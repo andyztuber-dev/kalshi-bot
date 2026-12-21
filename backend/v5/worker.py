@@ -434,9 +434,13 @@ class Experiment:
             return max(.25,t+STEP+4-time.time())
         return .5 if now<t+10 else 1
 
+    async def archive_hours(self):
+        from . import history_panel
+        return await asyncio.to_thread(history_panel.freeze,ROOT,time.time())
+
     async def serve(self):
         await asyncio.gather(*(self.run(key,fn,retry) for key,fn,retry in [
-            ("signal",self.opening,3),("baseline",self.match,8),("results",self.settle,20),
+            ("signal",self.opening,3),("daily_archive",self.archive_hours,15),("baseline",self.match,8),("results",self.settle,20),
             ("coverage",self.monitor,15),("training",self.train,90),("annual",self.backfill,20),("book",self.collect,5),
             ("depth",self.train_depth,1800),("adaptive",self.adapt,5),("sequence",self.train_sequence,90),("status",self.publish,3),("hour_selector",lambda:self.select(hour_selector),3),("weighted_hour",lambda:self.select(weighted_hour),3),
             ("historical_hour",lambda:self.select(historical_hour),3),
