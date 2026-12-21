@@ -147,7 +147,7 @@ export default function ProView(){
           {targetCached&&<small className="pro-market-wait" role="status">Reconectando Kalshi · último objetivo confirmado</small>}
           {!target&&<small className="pro-market-wait" role="status">Reconectando Kalshi · esperando objetivo del contrato vigente</small>}
         </div>
-        <div className="pro-fixed-section"><h2>BTC · PREDICCIÓN FIJA 15M</h2><span>{selected.label} · {time(start)} – {time(end)}</span><strong className={directionClass(selected.side)}>{selected.side==='SUBE'?'↑ SUBE':selected.side==='BAJA'?'↓ BAJA':'EN ESPERA'}</strong><small>Resultado fijo hasta el cierre · Coinbase</small></div>
+        <div className="pro-fixed-section"><h2>BTC · SELECTOR HORARIO EXPERIMENTAL 15M</h2><span>{time(start)} – {time(end)}{hourSelection?' · Motor: '+(selectorNames[hourSelection.model]??hourSelection.model):' · Esperando selección'}</span><strong className={directionClass(side(hourSelection?.score))}>{side(hourSelection?.score)==='SUBE'?'↑ SUBE':side(hourSelection?.score)==='BAJA'?'↓ BAJA':'EN ESPERA'}</strong><small>Resultado fijo hasta el cierre · Coinbase · Prueba</small></div>
         <p className="pro-market-note">El objetivo Kalshi es informativo; no influye en los motores. Kalshi liquida con el índice BRTI.</p>
       </section>
       <section className="pro-card pro-engines"><div className="pro-card-head"><h2>Motores de predicción</h2><small>Elige uno para ver su señal</small></div>
