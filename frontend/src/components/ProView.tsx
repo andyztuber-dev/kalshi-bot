@@ -6,6 +6,7 @@ import {BtcCandlestickChart} from './BtcCandlestickChart'
 import CoinbaseSpotQuote from './CoinbaseSpotQuote'
 import './pro.css'
 import HourlyPerformance from './HourlyPerformance'
+import HourlyDay from './HourlyDay'
 import type {HourlyIndividual} from './hourlyPerformance'
 
 type Side='SUBE'|'BAJA'
@@ -38,6 +39,7 @@ export default function ProView(){
   const [interval,setIntervalView]=useState<'1m'|'5m'|'15m'>('15m')
   const candles=useQuery({queryKey:['btc-candles',interval,'1d'],queryFn:()=>fetchBtcCandles(interval,'1d'),refetchInterval:15000,retry:1})
   const [focus,setFocus]=useState('v6')
+  const [engineView,setEngineView]=useState<'hours'|'engines'>('hours')
   const [chartTarget,setChartTarget]=useState<'kalshi'|'coinbase'>('kalshi')
   const [tick,setTick]=useState(Date.now())
   useEffect(()=>{const id=window.setInterval(()=>setTick(Date.now()),1000);return()=>window.clearInterval(id)},[])
@@ -153,10 +155,12 @@ export default function ProView(){
         <HourlyPerformance now={now} data={d?.paired_audit?.hourly_individual} fresh={fresh}/>
         <p className="pro-market-note">El objetivo Kalshi es informativo; no influye en los motores. Kalshi liquida con el índice BRTI.</p>
       </section>
-      <section className="pro-card pro-engines"><div className="pro-card-head"><h2>Motores de predicción</h2><small>Elige uno para ver su señal</small></div>
+      <section className="pro-card pro-engines"><div className="pro-card-head"><h2>{engineView==='hours'?'Rendimiento por horario':'Motores de predicción'}</h2><small>{engineView==='hours'?'Historial por hora':'Elige uno para ver su señal'}</small></div>
+        <div className="pro-day-tabs" aria-label="Vista de resultados"><button type="button" aria-pressed={engineView==='hours'} onClick={()=>setEngineView('hours')}>24 horas</button><button type="button" aria-pressed={engineView==='engines'} onClick={()=>setEngineView('engines')}>Motores en vivo</button></div>
+        {engineView==='hours'?<HourlyDay now={now} data={d?.paired_audit?.hourly_individual} fresh={fresh}/>:<>
         <div className="pro-engine-labels"><span>Motor</span><span>Dirección</span><span>Acierto registrado*</span></div>
         {rows.map(r=><button className="pro-engine" type="button" key={r.id} aria-pressed={selected.id===r.id} onClick={()=>setFocus(r.id)}><span><b>{r.label}</b>{r.hint&&<small>{r.hint}</small>}</span><Direction value={r.side}/><span className="pro-result">{r.stats?.n?pct(r.stats.hits/r.stats.n):'—'}<small>{r.stats?.n?r.stats.hits+'/'+r.stats.n:'Sin cierres'}</small></span></button>)}
-        <p>* Cierres observados por motor; las muestras pueden ser distintas. El panel V5 conserva las comparaciones emparejadas.</p>
+        <p>* Cierres observados por motor; las muestras pueden ser distintas. El panel V5 conserva las comparaciones emparejadas.</p></>}
       </section>
     <div className="pro-bottom">
       <section className="pro-card"><div className="pro-card-head"><h2><CheckCircle2 size={17}/> Historial V5</h2><small>Últimos {hist.length} cierres</small></div>
