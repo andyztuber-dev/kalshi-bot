@@ -99,7 +99,7 @@ export default function ProView(){
   const rows:Row[]=catalog.map(r=>{
     const direction=r.id==='xgb'||r.id==='pressure'?trials?.directions[r.id]??r.side:r.side
     const stats=d?.paired_audit?.hourly_individual?.models?.[r.id]??r.stats
-    const hint=r.hint??(direction?'Prueba · no vota':'Sin señal')
+    const hint=r.hint??(!direction?'Sin señal':votingRows.some(v=>v.id===r.id)?undefined:'Prueba · no vota')
     return {...r,stats,side:direction,hint}
   })
   const upCount=votingRows.filter(r=>r.side==='SUBE').length
