@@ -215,8 +215,11 @@ export default function ProView(){
       <section className="pro-card pro-chart"><div className="pro-card-head"><div><h2>Bitcoin / USD</h2><small>Velas y volumen · Coinbase</small></div><div className="pro-tabs">{(['1m','5m','15m'] as const).map(t=><button key={t} type="button" aria-pressed={interval===t} onClick={()=>setIntervalView(t)}>{t}</button>)}</div></div>
         <div className="pro-target-tabs" aria-label="Línea de referencia de la gráfica"><button type="button" aria-pressed={chartTarget==='kalshi'} onClick={()=>setChartTarget('kalshi')}>Objetivo Kalshi</button><button type="button" aria-pressed={chartTarget==='coinbase'} onClick={()=>setChartTarget('coinbase')}>Referencia Coinbase</button></div>
         {chartStale&&<p className="pro-notice" role="status">{bars.length?'Historial de velas atrasado':'Esperando velas de Coinbase'}</p>}
-        <div className="pro-chart-body"><BtcCandlestickChart candles={bars} viewKey={interval} showPatterns={false} targetPrice={displayedTarget} targetLabel={displayedLabel}/></div>
+        <div className="pro-chart-body" style={{flexShrink:0,flexBasis:"auto"}}><BtcCandlestickChart candles={bars} viewKey={interval} showPatterns={false} targetPrice={displayedTarget} targetLabel={displayedLabel}/></div>
         <div className="pro-chart-footer"><span>Velas y volumen de Coinbase · gráfico UTC</span><span>Última vela (local): {last?time(last.time):'—'}</span></div>
+        <div style={{marginTop:14,flexShrink:0}}>
+          <HourlyPerformance now={now} data={d?.paired_audit?.hourly_individual} fresh={fresh}/>
+        </div>
       </section>
       <section className="pro-card pro-market" aria-label="Cotización Coinbase y contrato Kalshi">
         <CoinbaseSpotQuote fallbackPrice={spot} fallbackEventAt={actualQuote?.spot_trade_at} fallbackSource={actualQuote?.spot_source} serverAt={actualQuote?.server_at} responseAt={quote.dataUpdatedAt}/>
@@ -238,7 +241,6 @@ export default function ProView(){
           {historical&&historical.evidence.rank>1&&<small>Puesto {historical.evidence.rank} · Líder sin señal disponible: {selectorNames[historical.evidence.leader]}</small>}
           <small>{historicStats?.n?'Aciertos propios: '+historicStats.hits+'/'+historicStats.n+' · '+pct(historicStats.hits/historicStats.n):'Aún sin cierres propios'}</small>
         </div>
-        <HourlyPerformance now={now} data={d?.paired_audit?.hourly_individual} fresh={fresh}/>
         <p className="pro-market-note">El objetivo Kalshi es informativo; no influye en los motores. Kalshi liquida con el índice BRTI.</p>
       </section>
       <section id="pro-hours" className="pro-card pro-engines"><div className="pro-card-head"><h2>{engineView==='hours'?'Rendimiento por horario':'Motores de predicción'}</h2><small>{engineView==='hours'?'Historial por hora':'Elige uno para ver su señal'}</small></div>
