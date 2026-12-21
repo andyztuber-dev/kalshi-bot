@@ -65,6 +65,22 @@ class TestPairedAudit(unittest.TestCase):
         self.assertEqual(result["last"],self.t+7200)
         self.assertEqual(paired_audit.hourly_votes([])["total"]["n"],0)
 
+    def test_hourly_individual_independent_of_common_cohort(self):
+        self.add(self.t,other_final=99)
+        self.add(self.t+900,missing=True)
+        s=paired_audit.summarize(self.db,self.t+1830)
+        self.assertEqual(s["all"]["n"],0)
+        m=s["hourly_individual"]["models"]
+        self.assertEqual(m["v5"]["n"],2)
+        self.assertEqual(m["v5"]["hits"],1)
+        self.assertEqual(m["v6"]["n"],2)
+        self.assertEqual(m["v6"]["hits"],0)
+        self.assertEqual(m["tcn"]["n"],1)
+        self.assertEqual(m["tcn"]["hits"],0)
+        self.assertEqual(m["hybrid"]["n"],2)
+        self.assertEqual(m["regime_candidate"]["n"],2)
+        self.assertEqual(paired_audit.hourly_individual(self.db,self.t+899)["models"],{})
+
     def test_no_future_and_recent_cap(self):
         for i in range(22):self.add(self.t+i*900)
         result=paired_audit.summarize(self.db,self.t+22*900+30)

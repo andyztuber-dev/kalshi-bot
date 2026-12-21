@@ -34,7 +34,7 @@ def hourly_votes(rows):
     """Classify the fixed Panel Pro vote majority by local opening hour."""
     tz=ZoneInfo("America/Chicago")
     def empty():
-        return {"n":0,"hits":0,"errors":0,"ties":0,"v6_hits":0,"v5_hits":0}
+        return {"n":0,"hits":0,"errors":0,"ties":0,"v6_hits":0,"v5_hits":0,"models":{}}
     hours={}; total=empty()
     for r in rows:
         hour=datetime.fromtimestamp(r["t"],tz).strftime("%H")
@@ -42,6 +42,9 @@ def hourly_votes(rows):
         up=sum(votes); down=len(votes)-up
         for item in (total,hours.setdefault(hour,empty())):
             item["n"]+=1
+            for k,p in r["scores"].items():
+                m=item["models"].setdefault(k,{"n":0,"hits":0})
+                m["n"]+=1;m["hits"]+=int((p>=.5)==r["y"])
             item["v6_hits"]+=int((r["scores"]["v6"]>=.5)==r["y"])
             item["v5_hits"]+=int((r["scores"]["v5"]>=.5)==r["y"])
             if up==down:item["ties"]+=1
@@ -50,6 +53,54 @@ def hourly_votes(rows):
     return {"timezone":tz.key,"first":min((r["t"] for r in rows),default=None),
             "last":max((r["t"] for r in rows),default=None),
             "total":total,"hours":dict(sorted(hours.items()))}
+
+def hourly_individual(db,now):
+    """Each engine's own settled, timestamped records from its installation."""
+    tz=ZoneInfo("America/Chicago")
+    models={}
+    def add(t,y,scores):
+        hour=datetime.fromtimestamp(t,tz).strftime("%H")
+        for k,p in scores.items():
+            if not valid(p):continue
+            m=models.setdefault(k,{"n":0,"hits":0,"first":t,"last":t,"hours":{}})
+            h=m["hours"].setdefault(hour,{"n":0,"hits":0})
+            for item in (m,h):
+                item["n"]+=1;item["hits"]+=int((p>=.5)==y)
+            m["first"]=min(m["first"],t);m["last"]=max(m["last"],t)
+    def opening(t,made):return made is not None and t<=made<t+60
+    def settled(t,made,checked,reference,final):
+        return (opening(t,made) and checked is not None and t+STEP<=checked<=now
+                and isinstance(reference,(int,float)) and math.isfinite(reference) and reference>0
+                and isinstance(final,(int,float)) and math.isfinite(final) and final>0)
+    for r in db.execute("""SELECT c.*,a.made am,a.data ad,b.made bm,b.score blend,
+                    p.made pm,p.xgb,p.pressure,p.combined_at,p.three,p.four,p.five
+                FROM calls c LEFT JOIN adaptive_calls a USING(t)
+                LEFT JOIN blend_calls b USING(t) LEFT JOIN trial_calls p USING(t)
+                WHERE c.final IS NOT NULL AND c.checked<=? AND c.t+900<=?""",(now,now)):
+        t=r["t"];c=json.loads(r["data"])
+        if not settled(t,r["made"],r["checked"],c.get("reference"),r["final"]):continue
+        scores={k:c.get(k) for k in ("v5","cat","mix","depth")}
+        scores["hybrid"]=r["base"]
+        if opening(t,r["bm"]):scores["blend"]=r["blend"]
+        if opening(t,r["pm"]):scores.update(xgb=r["xgb"],pressure=r["pressure"])
+        if opening(t,r["combined_at"]):scores.update({k:r[k] for k in ("three","four","five")})
+        if opening(t,r["am"]) and r["ad"]:
+            a=json.loads(r["ad"]);raw=a.get("raw",{})
+            scores.update({k:a.get(k) for k in ("adaptive","hybrid_adaptive")})
+            scores.update({k:raw.get(k) for k in ("tcn","lstm","flow")})
+        add(t,int(r["final"]>c["reference"]),scores)
+    for r in db.execute("SELECT * FROM v6_calls WHERE final IS NOT NULL AND checked<=? AND t+900<=?",(now,now)):
+        t=r["t"]
+        if not settled(t,r["made"],r["checked"],r["reference"],r["final"]):continue
+        v=json.loads(r["data"])
+        add(t,int(r["final"]>r["reference"]),{"v6":v.get("score"),"transformer":v.get("transformer_score"),
+             "regime_candidate":v.get("regime_score")})
+    for r in db.execute("SELECT * FROM recovery_calls WHERE final IS NOT NULL AND checked<=? AND t+900<=?",(now,now)):
+        t=r["t"];c=json.loads(r["data"])
+        if not settled(t,r["made"],r["checked"],c.get("reference"),r["final"]):continue
+        direction=c.get("direction")
+        if direction in ("SUBE","BAJA"):add(t,int(r["final"]>c["reference"]),{"backup":int(direction=="SUBE")})
+    return {"timezone":tz.key,"models":models,"cohort":"individual; dates and denominators differ"}
 
 def summarize(db,now):
     rows=[]; excluded={"unsettled":0,"reference_or_close_mismatch":0,"missing_scores":0,"timing":0}
@@ -81,7 +132,7 @@ def summarize(db,now):
     challenger=[r for r in rows if "regime_candidate" in r["scores"]]
     recent=rows[:20]
     return {"window_days":30,"asof":now,"weak_margin":WEAK_MARGIN,"excluded":excluded,
-            "all":report(rows),"last20":report(recent),"hourly_votes":hourly_votes(rows),
+            "all":report(rows),"last20":report(recent),"hourly_votes":hourly_votes(rows),"hourly_individual":hourly_individual(db,now),
             "regime_candidate":report(challenger,("v6","regime_candidate")),
             "optional_pairs":{k:report([r for r in rows if k in r["scores"]],("v6",k)) for k in OPTIONAL},
             "regimes":{k:report([r for r in rows if r["regime"]==k]) for k in sorted(set(r["regime"] for r in rows))},
