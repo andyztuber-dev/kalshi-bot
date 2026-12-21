@@ -1,10 +1,13 @@
 """Read-only common-cohort audit. Never changes an issued signal or model."""
 import json
 import math
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from . import STEP
 
 KEYS=("v5","hybrid","v6","transformer","tcn","lstm","adaptive","hybrid_adaptive")
 OPTIONAL=("regime_candidate","cat","mix","xgb","pressure","depth","flow","blend")
+VOTE_KEYS=KEYS+("blend","xgb","pressure","depth")
 FEATURES=("flow_60","mlofi_1","regime","volatility")
 WEAK_MARGIN=.03  # Descriptive band, not a filter or confidence guarantee.
 
@@ -26,6 +29,27 @@ def report(rows,keys=KEYS):
            "better_than_v6":sum(a>b for a,b in zip(hit,base)),
            "worse_than_v6":sum(a<b for a,b in zip(hit,base))}
     return out
+
+def hourly_votes(rows):
+    """Classify the fixed Panel Pro vote majority by local opening hour."""
+    tz=ZoneInfo("America/Chicago")
+    def empty():
+        return {"n":0,"hits":0,"errors":0,"ties":0,"v6_hits":0,"v5_hits":0}
+    hours={}; total=empty()
+    for r in rows:
+        hour=datetime.fromtimestamp(r["t"],tz).strftime("%H")
+        votes=[r["scores"][k]>=.5 for k in VOTE_KEYS if k in r["scores"]]
+        up=sum(votes); down=len(votes)-up
+        for item in (total,hours.setdefault(hour,empty())):
+            item["n"]+=1
+            item["v6_hits"]+=int((r["scores"]["v6"]>=.5)==r["y"])
+            item["v5_hits"]+=int((r["scores"]["v5"]>=.5)==r["y"])
+            if up==down:item["ties"]+=1
+            elif (up>down)==bool(r["y"]):item["hits"]+=1
+            else:item["errors"]+=1
+    return {"timezone":tz.key,"first":min((r["t"] for r in rows),default=None),
+            "last":max((r["t"] for r in rows),default=None),
+            "total":total,"hours":dict(sorted(hours.items()))}
 
 def summarize(db,now):
     rows=[]; excluded={"unsettled":0,"reference_or_close_mismatch":0,"missing_scores":0,"timing":0}
@@ -57,7 +81,7 @@ def summarize(db,now):
     challenger=[r for r in rows if "regime_candidate" in r["scores"]]
     recent=rows[:20]
     return {"window_days":30,"asof":now,"weak_margin":WEAK_MARGIN,"excluded":excluded,
-            "all":report(rows),"last20":report(recent),
+            "all":report(rows),"last20":report(recent),"hourly_votes":hourly_votes(rows),
             "regime_candidate":report(challenger,("v6","regime_candidate")),
             "optional_pairs":{k:report([r for r in rows if k in r["scores"]],("v6",k)) for k in OPTIONAL},
             "regimes":{k:report([r for r in rows if r["regime"]==k]) for k in sorted(set(r["regime"] for r in rows))},

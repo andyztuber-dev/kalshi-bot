@@ -48,6 +48,23 @@ class TestPairedAudit(unittest.TestCase):
         self.assertEqual(result["stats"]["n"],2)
         self.assertEqual(result["comparison"]["v6"]["n"],1)
 
+    def test_hourly_votes_matches_panel_and_ties(self):
+        # Eight core signals, 4-4 tie; optional regime is not a Panel Pro vote.
+        scores={k:.6 if i<4 else .4 for i,k in enumerate(paired_audit.KEYS)}
+        scores["regime_candidate"]=.9
+        rows=[{"t":self.t,"y":1,"scores":scores},
+              {"t":self.t+3600,"y":1,"scores":dict(scores,blend=.6)},
+              {"t":self.t+7200,"y":0,"scores":dict(scores,blend=.6)}]
+        result=paired_audit.hourly_votes(rows)
+        self.assertEqual(result["total"]["n"],3)
+        self.assertEqual(result["total"]["ties"],1)
+        self.assertEqual(result["total"]["hits"],1)
+        self.assertEqual(result["total"]["errors"],1)
+        self.assertEqual(len(result["hours"]),3)
+        self.assertEqual(result["first"],self.t)
+        self.assertEqual(result["last"],self.t+7200)
+        self.assertEqual(paired_audit.hourly_votes([])["total"]["n"],0)
+
     def test_no_future_and_recent_cap(self):
         for i in range(22):self.add(self.t+i*900)
         result=paired_audit.summarize(self.db,self.t+22*900+30)
