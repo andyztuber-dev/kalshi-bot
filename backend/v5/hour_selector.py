@@ -39,15 +39,13 @@ def select(scores,history,hour):
     return key,{"hour":hour,"global_n":n,"hour_n":hn,"mode":"hour_shrunk" if ranks and hn>=MIN_HOUR else "global_shrunk" if ranks else "fallback_v6",
                 "ranks":{k:{"estimate":p,"global_rate":g} for p,k,g in ranks},"research_only":True}
 
-def open_call(db,now,clock=None):
-    t=int(now//STEP)*STEP
-    if not t+35<=now<t+60:return False
-    if db.execute("SELECT 1 FROM hour_selector_calls WHERE t=?",(t,)).fetchone():return False
+def opening_scores(db,t,now):
+    """Immutable, same-reference live inputs shared by independent selectors."""
     v=db.execute("SELECT * FROM v6_calls WHERE t=? AND made<=?",(t,now)).fetchone()
-    if not v:return False
+    if not v:return None
     d=json.loads(v["data"]);ref=v["reference"]
     scores={"v6":d.get("score"),"transformer":d.get("transformer_score"),"regime_candidate":d.get("regime_score")}
-    if not paired_audit.valid(scores["v6"]):return False
+    if not paired_audit.valid(scores["v6"]):return None
     c=db.execute("""SELECT c.*,a.data ad,a.made am,b.score blend,b.made bm
          FROM calls c LEFT JOIN adaptive_calls a USING(t) LEFT JOIN blend_calls b USING(t)
          WHERE c.t=? AND c.made<=?""",(t,now)).fetchone()
@@ -60,6 +58,15 @@ def open_call(db,now,clock=None):
                 scores.update({k:raw.get(k) for k in ("hybrid","tcn","lstm","xgb","pressure")})
                 scores.update({k:a.get(k) for k in ("adaptive","hybrid_adaptive")})
             if c["bm"] is not None and c["bm"]<=now:scores["blend"]=c["blend"]
+    return ref,scores
+
+def open_call(db,now,clock=None):
+    t=int(now//STEP)*STEP
+    if not t+35<=now<t+60:return False
+    if db.execute("SELECT 1 FROM hour_selector_calls WHERE t=?",(t,)).fetchone():return False
+    opening=opening_scores(db,t,now)
+    if opening is None:return False
+    ref,scores=opening
     # Only results known at the opening, never the current or future close.
     history=paired_audit.summarize(db,t)["hourly_votes"]
     hour=datetime.fromtimestamp(t,ZoneInfo("America/Chicago")).strftime("%H")
@@ -71,10 +78,11 @@ def open_call(db,now,clock=None):
             (t,made,ref,key,scores[key],json.dumps(evidence,allow_nan=False)))
     return r.rowcount==1
 
-def summary(db,now):
+def summary(db,now,table="hour_selector_calls"):
+    if table not in ("hour_selector_calls","weighted_hour_calls"):raise ValueError("unknown selector journal")
     latest=[];n=hits=base_hits=0;loss=base_loss=0.;live=None;chosen={}
-    for r in db.execute("""SELECT h.*,v.final,v.checked,v.reference vr,v.data vd
-            FROM hour_selector_calls h JOIN v6_calls v USING(t) WHERE h.made<=? ORDER BY h.t DESC""",(now,)):
+    for r in db.execute(f"""SELECT h.*,v.final,v.checked,v.reference vr,v.data vd
+            FROM {table} h JOIN v6_calls v USING(t) WHERE h.made<=? ORDER BY h.t DESC""",(now,)):
         t=r["t"];p=r["score"];base=json.loads(r["vd"]).get("score")
         actual=None
         if (r["reference"]==r["vr"] and r["final"] is not None and r["checked"] is not None

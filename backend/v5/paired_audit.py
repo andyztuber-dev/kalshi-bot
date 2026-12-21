@@ -102,13 +102,13 @@ def hourly_individual(db,now):
         if direction in ("SUBE","BAJA"):add(t,int(r["final"]>c["reference"]),{"backup":int(direction=="SUBE")})
     return {"timezone":tz.key,"models":models,"cohort":"individual; dates and denominators differ"}
 
-def summarize(db,now):
+def summarize(db,now,window_days=30):
     rows=[]; excluded={"unsettled":0,"reference_or_close_mismatch":0,"missing_scores":0,"timing":0}
     for r in db.execute("""SELECT v.t,v.made vm,v.reference,v.final vf,v.checked vc,v.data vd,
                 c.made cm,c.data cd,c.base,c.final cf,c.checked cc,a.made am,a.data ad,b.score blend,b.made bm
             FROM v6_calls v JOIN calls c USING(t) JOIN adaptive_calls a USING(t)
             LEFT JOIN blend_calls b USING(t)
-            WHERE v.t>=? AND v.t+900<=? ORDER BY v.t DESC""",(now-30*86400,now)):
+            WHERE v.t>=? AND v.t+900<=? ORDER BY v.t DESC""",(now-window_days*86400 if window_days is not None else 0,now)):
         t=r["t"]
         if any(r[k] is None for k in ("vf","vc","cf","cc")) or max(r["vc"],r["cc"])>now:
             excluded["unsettled"]+=1;continue
@@ -131,7 +131,7 @@ def summarize(db,now):
                      "regime":a.get("context",{}).get("regime","unknown"),"features":v.get("features",{})})
     challenger=[r for r in rows if "regime_candidate" in r["scores"]]
     recent=rows[:20]
-    return {"window_days":30,"asof":now,"weak_margin":WEAK_MARGIN,"excluded":excluded,
+    return {"window_days":window_days,"asof":now,"weak_margin":WEAK_MARGIN,"excluded":excluded,
             "all":report(rows),"last20":report(recent),"hourly_votes":hourly_votes(rows),"hourly_individual":hourly_individual(db,now),
             "regime_candidate":report(challenger,("v6","regime_candidate")),
             "optional_pairs":{k:report([r for r in rows if k in r["scores"]],("v6",k)) for k in OPTIONAL},

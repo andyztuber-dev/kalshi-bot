@@ -15,7 +15,7 @@ type Call={start:number;end:number;made:number;reference:number;directions:Recor
 type AdaptiveCall={start:number;end:number;made:number;reference:number;components:Record<string,number>;scores:Record<string,number>;context:{regime:string;trend:string};flow:{imbalance:number;volume:number;trades:number}|null}
 type V6Call={start:number;end:number;made:number;reference:number;score:number;transformer_score?:number;mode:string;features:Record<string,number>}
 type HourCall={start:number;end:number;made:number;reference:number;score:number;model:string;evidence:{mode:string;hour_n:number;global_n:number}}
-type Status={paired_audit?:{hourly_individual?:HourlyIndividual};hour_selector?:{live:HourCall|null;stats:Stats};status:string;server_at:number;updated:number;simulation:boolean;live:Call|null;history:Call[];stats:Record<string,Stats>;book_count:number;book_target:number;depth:string;v6?:{live:V6Call|null;stats:Stats;transformer_stats?:Stats;min_micro:number;coverage:Record<string,number>};adaptive?:{live:AdaptiveCall|null;stats:Record<string,Stats>};recovery?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null};blend?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null;n:number;hits:number}}
+type Status={weighted_hour?:{live:HourCall|null;stats:Stats;paired_original?:{n:number;weighted_hits:number;original_hits:number}};paired_audit?:{hourly_individual?:HourlyIndividual};hour_selector?:{live:HourCall|null;stats:Stats};status:string;server_at:number;updated:number;simulation:boolean;live:Call|null;history:Call[];stats:Record<string,Stats>;book_count:number;book_target:number;depth:string;v6?:{live:V6Call|null;stats:Stats;transformer_stats?:Stats;min_micro:number;coverage:Record<string,number>};adaptive?:{live:AdaptiveCall|null;stats:Record<string,Stats>};recovery?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null};blend?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null;n:number;hits:number}}
 type Row={id:string;label:string;side?:Side;up?:number;stats?:Stats;hint?:string}
 const cash=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'})
 const pct=(n:number)=>new Intl.NumberFormat('es-US',{minimumFractionDigits:1,maximumFractionDigits:1}).format(100*n)+' %'
@@ -38,7 +38,7 @@ export default function ProView(){
   const quote=useQuery({queryKey:['btc-live-fallback'],queryFn:fetchLiveFeed,refetchInterval:1000,retry:false})
   const [interval,setIntervalView]=useState<'1m'|'5m'|'15m'>('15m')
   const candles=useQuery({queryKey:['btc-candles',interval,'1d'],queryFn:()=>fetchBtcCandles(interval,'1d'),refetchInterval:15000,retry:1})
-  const [focus,setFocus]=useState('v6')
+  const [focus,setFocus]=useState('weighted_hour')
   const [engineView,setEngineView]=useState<'hours'|'engines'>('hours')
   const [chartTarget,setChartTarget]=useState<'kalshi'|'coinbase'>('kalshi')
   const [tick,setTick]=useState(Date.now())
@@ -58,9 +58,14 @@ export default function ProView(){
   const v6=fresh&&d?.v6?.live?.start===start&&d.v6.live.end===end&&d.v6.live.made<=now?d.v6.live:null
   const hourCandidate=d?.hour_selector?.live
   const hourSelection=fresh&&hourCandidate?.start===start&&hourCandidate.end===end&&hourCandidate.made<=now?hourCandidate:null
+  const weightedCandidate=d?.weighted_hour?.live
+  const weightedSelection=fresh&&weightedCandidate?.start===start&&weightedCandidate.end===end&&weightedCandidate.made<=now?weightedCandidate:null
+  const weightedStats=d?.weighted_hour?.stats
+  const weightedPair=d?.weighted_hour?.paired_original
   const score=(k:string)=>validScore(adaptive?.scores[k])
   const raw=(k:string)=>validScore(adaptive?.components[k])
   const rows:Row[]=[
+    {id:'weighted_hour',label:'Selector 70/20/10 · horario',side:side(weightedSelection?.score),up:validScore(weightedSelection?.score),stats:weightedStats,hint:weightedSelection?'Motor: '+(selectorNames[weightedSelection.model]??weightedSelection.model)+' · Prueba · no vota':'Prueba · no vota'},
     {id:'v6',label:'V6 Coinbase',side:side(v6?.score),up:validScore(v6?.score),stats:d?.v6?.stats,hint:v6?.mode==='micro'?'Prueba · flujo validado':'Prueba · atención de precio'},
     {id:'hour_selector',label:'Selector horario experimental',side:side(hourSelection?.score),up:validScore(hourSelection?.score),stats:d?.hour_selector?.stats,hint:hourSelection?'Motor: '+(selectorNames[hourSelection.model]??hourSelection.model)+' · '+hourSelection.evidence.hour_n+' cierres en esta hora · no vota':'Prueba · no vota'},
     {id:'v5',label:'V5 principal',side:live?.directions.v5,up:raw('v5'),stats:d?.stats?.v5},
@@ -78,12 +83,12 @@ export default function ProView(){
   ]
   // Count only the same current-window signals that are displayed below.
   // Dependent ensembles are counted as rows, not independent probabilities.
-  const votingRows=rows.filter(r=>r.id!=='hour_selector')
+  const votingRows=rows.filter(r=>r.id!=='hour_selector'&&r.id!=='weighted_hour')
   const upCount=votingRows.filter(r=>r.side==='SUBE').length
   const downCount=votingRows.filter(r=>r.side==='BAJA').length
   const waitingCount=votingRows.length-upCount-downCount
   const selected=rows.find(r=>r.id===focus)??rows[0]
-  const selectedRef=selected.id==='hour_selector'?hourSelection?.reference:(selected.id==='v6'||selected.id==='v6_transformer')?v6?.reference:selected.id==='hybrid'&&matchH?h?.reference_price:selected.id==='backup'?fallback?.reference:live?.reference
+  const selectedRef=selected.id==='weighted_hour'?weightedSelection?.reference:selected.id==='hour_selector'?hourSelection?.reference:(selected.id==='v6'||selected.id==='v6_transformer')?v6?.reference:selected.id==='hybrid'&&matchH?h?.reference_price:selected.id==='backup'?fallback?.reference:live?.reference
   const selectedUp=selected.side&&side(selected.up)===selected.side?selected.up:undefined
   const actualQuote=quote.data
   const qnow=actualQuote?actualQuote.server_at+Math.max(0,tick-quote.dataUpdatedAt)/1000:now
@@ -151,6 +156,7 @@ export default function ProView(){
           {targetCached&&<small className="pro-market-wait" role="status">Reconectando Kalshi · último objetivo confirmado</small>}
           {!target&&<small className="pro-market-wait" role="status">Reconectando Kalshi · esperando objetivo del contrato vigente</small>}
         </div>
+        <div className="pro-fixed-section"><h2>BTC · SELECTOR HORARIO 70/20/10 · PRUEBA</h2><span>{time(start)} – {time(end)}{weightedSelection?' · Motor: '+(selectorNames[weightedSelection.model]??weightedSelection.model):' · Esperando selección'}</span><strong className={directionClass(side(weightedSelection?.score))}>{side(weightedSelection?.score)==='SUBE'?'↑ SUBE':side(weightedSelection?.score)==='BAJA'?'↓ BAJA':'EN ESPERA'}</strong><small>70% historial horario · 20% últimos 20 · 10% últimos 4</small><small>{weightedSelection?.evidence.mode==='weighted_hour'?'Selección por hora · muestra ajustada':weightedSelection?.evidence.mode==='weighted_global'?'Muestra horaria corta · usa historial global':weightedSelection?.evidence.mode==='fallback_v6'?'Muestra insuficiente · respaldo V6':'Señal fija por 15 min · solo análisis'}</small><small>{weightedStats?.n?'Aciertos propios: '+weightedStats.hits+'/'+weightedStats.n+' · '+pct(weightedStats.hits/weightedStats.n):'Aún sin cierres propios'}</small>{weightedPair&&weightedPair.n>0&&<small>Comparación emparejada: {weightedPair.weighted_hits}/{weightedPair.n} nuevo · {weightedPair.original_hits}/{weightedPair.n} original</small>}</div>
         <div className="pro-fixed-section"><h2>BTC · SELECTOR HORARIO EXPERIMENTAL 15M</h2><span>{time(start)} – {time(end)}{hourSelection?' · Motor: '+(selectorNames[hourSelection.model]??hourSelection.model):' · Esperando selección'}</span><strong className={directionClass(side(hourSelection?.score))}>{side(hourSelection?.score)==='SUBE'?'↑ SUBE':side(hourSelection?.score)==='BAJA'?'↓ BAJA':'EN ESPERA'}</strong><small>Resultado fijo hasta el cierre · Coinbase · Prueba</small></div>
         <HourlyPerformance now={now} data={d?.paired_audit?.hourly_individual} fresh={fresh}/>
         <p className="pro-market-note">El objetivo Kalshi es informativo; no influye en los motores. Kalshi liquida con el índice BRTI.</p>

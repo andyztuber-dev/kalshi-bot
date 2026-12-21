@@ -12,7 +12,7 @@ from sqlalchemy import create_engine
 
 from backend.btcmarket import coinbase_windows as windows
 from . import ROOT, STEP, BOOK_TARGET
-from . import coinbase, depth, journal, models, parallel, recovery, adaptive, sequence, v6, paired_audit, hour_selector
+from . import coinbase, depth, journal, models, parallel, recovery, adaptive, sequence, v6, paired_audit, hour_selector, weighted_hour
 from .models import DAY
 
 log = logging.getLogger("coinbase.v5")
@@ -42,6 +42,7 @@ class Experiment:
         self.books = deque(maxlen=80)
         self.v6 = None
         hour_selector.init(db)
+        weighted_hour.init(db)
         try:
             self.v6 = v6.Experiment(db,source,self.books)
         except Exception:
@@ -73,6 +74,10 @@ class Experiment:
             data["hour_selector"] = hour_selector.summary(self.db,now)
         except Exception:
             log.exception("Hourly selector report unavailable")
+        try:
+            data["weighted_hour"] = weighted_hour.summary(self.db,now)
+        except Exception:
+            log.exception("Weighted hourly selector report unavailable")
         data.update(self.state,updated=now, issues=list(self.errors),
                     latest_book=self.books[-1][0] if self.books else None,
                     depth_samples=len(self.books))
@@ -404,11 +409,19 @@ class Experiment:
             return max(1,t+STEP+35-time.time())
         return 2
 
+    async def select_weighted_hour(self):
+        now=time.time();t=boundary(now)
+        if now<t+35:return t+35-now
+        if now>=t+60:return max(1,t+STEP+35-now)
+        if weighted_hour.open_call(self.db,now,clock=time.time):
+            return max(1,t+STEP+35-time.time())
+        return 2
+
     async def serve(self):
         await asyncio.gather(*(self.run(key,fn,retry) for key,fn,retry in [
             ("signal",self.opening,3),("baseline",self.match,8),("results",self.settle,20),
             ("coverage",self.monitor,15),("training",self.train,90),("annual",self.backfill,20),("book",self.collect,5),
-            ("depth",self.train_depth,1800),("adaptive",self.adapt,5),("sequence",self.train_sequence,90),("status",self.publish,3),("hour_selector",self.select_hour,3),
+            ("depth",self.train_depth,1800),("adaptive",self.adapt,5),("sequence",self.train_sequence,90),("status",self.publish,3),("hour_selector",self.select_hour,3),("weighted_hour",self.select_weighted_hour,3),
             ] + ([("v6",self.open_v6,3),("v6_collect",self.v6.collect,15),
             ("v6_results",self.v6.settle,20),("v6_train",self.v6.train,120)] if self.v6 else [])))
 
