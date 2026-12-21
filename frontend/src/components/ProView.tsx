@@ -11,7 +11,8 @@ type Stats={n:number;hits:number}
 type Call={start:number;end:number;made:number;reference:number;directions:Record<string,Side|undefined>;actual:Side|null;final:number|null}
 type AdaptiveCall={start:number;end:number;made:number;reference:number;components:Record<string,number>;scores:Record<string,number>;context:{regime:string;trend:string};flow:{imbalance:number;volume:number;trades:number}|null}
 type V6Call={start:number;end:number;made:number;reference:number;score:number;transformer_score?:number;mode:string;features:Record<string,number>}
-type Status={status:string;server_at:number;updated:number;simulation:boolean;live:Call|null;history:Call[];stats:Record<string,Stats>;book_count:number;book_target:number;depth:string;v6?:{live:V6Call|null;stats:Stats;transformer_stats?:Stats;min_micro:number;coverage:Record<string,number>};adaptive?:{live:AdaptiveCall|null;stats:Record<string,Stats>};recovery?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null};blend?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null;n:number;hits:number}}
+type HourCall={start:number;end:number;made:number;reference:number;score:number;model:string;evidence:{mode:string;hour_n:number;global_n:number}}
+type Status={hour_selector?:{live:HourCall|null;stats:Stats};status:string;server_at:number;updated:number;simulation:boolean;live:Call|null;history:Call[];stats:Record<string,Stats>;book_count:number;book_target:number;depth:string;v6?:{live:V6Call|null;stats:Stats;transformer_stats?:Stats;min_micro:number;coverage:Record<string,number>};adaptive?:{live:AdaptiveCall|null;stats:Record<string,Stats>};recovery?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null};blend?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null;n:number;hits:number}}
 type Row={id:string;label:string;side?:Side;up?:number;stats?:Stats;hint?:string}
 const cash=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'})
 const pct=(n:number)=>new Intl.NumberFormat('es-US',{minimumFractionDigits:1,maximumFractionDigits:1}).format(100*n)+' %'
@@ -25,6 +26,7 @@ const read=async():Promise<Status>=>{
   if(!r.ok)throw Error('Estado no disponible')
   return r.json()
 }
+const selectorNames:Record<string,string>={v5:'V5 principal',v6:'V6 Coinbase',transformer:'Transformer',hybrid:'Híbrido',adaptive:'Consenso',hybrid_adaptive:'Híbrido adaptativo',blend:'V5 + Híbrido',tcn:'TCN',lstm:'LSTM',xgb:'XGBoost',pressure:'Presión',depth:'DeepLOB',regime_candidate:'V6 Régimen'}
 const directionClass=(s?:Side)=>s==='SUBE'?'pro-up':s==='BAJA'?'pro-down':'pro-neutral'
 function Direction({value}:{value?:Side}){return <span className={directionClass(value)}>{value==='SUBE'?<ArrowUpRight size={16}/>:value==='BAJA'?<ArrowDownRight size={16}/>:null}{value??'—'}</span>}
 export default function ProView(){
@@ -50,10 +52,13 @@ export default function ProView(){
   const hscore=matchH?validScore(h?.prediction?.up==null?undefined:h.prediction.up/100):undefined
   const blend=fresh&&live&&d?.blend?.live?.start===start&&d.blend.live.end===end&&d.blend.live.reference===live.reference&&d.blend.live.made<=now?d.blend.live:null
   const v6=fresh&&d?.v6?.live?.start===start&&d.v6.live.end===end&&d.v6.live.made<=now?d.v6.live:null
+  const hourCandidate=d?.hour_selector?.live
+  const hourSelection=fresh&&hourCandidate?.start===start&&hourCandidate.end===end&&hourCandidate.made<=now?hourCandidate:null
   const score=(k:string)=>validScore(adaptive?.scores[k])
   const raw=(k:string)=>validScore(adaptive?.components[k])
   const rows:Row[]=[
     {id:'v6',label:'V6 Coinbase',side:side(v6?.score),up:validScore(v6?.score),stats:d?.v6?.stats,hint:v6?.mode==='micro'?'Prueba · flujo validado':'Prueba · atención de precio'},
+    {id:'hour_selector',label:'Selector horario experimental',side:side(hourSelection?.score),up:validScore(hourSelection?.score),stats:d?.hour_selector?.stats,hint:hourSelection?'Motor: '+(selectorNames[hourSelection.model]??hourSelection.model)+' · '+hourSelection.evidence.hour_n+' cierres en esta hora · no vota':'Prueba · no vota'},
     {id:'v5',label:'V5 principal',side:live?.directions.v5,up:raw('v5'),stats:d?.stats?.v5},
     {id:'v6_transformer',label:'V6 · Transformer',side:side(v6?.transformer_score),up:validScore(v6?.transformer_score),stats:d?.v6?.transformer_stats,hint:'Prueba independiente'},
     {id:'hybrid',label:'Híbrido Coinbase',side:side(hscore)??live?.directions.base,up:hscore??raw('hybrid'),stats:d?.stats?.base},
@@ -69,11 +74,12 @@ export default function ProView(){
   ]
   // Count only the same current-window signals that are displayed below.
   // Dependent ensembles are counted as rows, not independent probabilities.
-  const upCount=rows.filter(r=>r.side==='SUBE').length
-  const downCount=rows.filter(r=>r.side==='BAJA').length
-  const waitingCount=rows.length-upCount-downCount
+  const votingRows=rows.filter(r=>r.id!=='hour_selector')
+  const upCount=votingRows.filter(r=>r.side==='SUBE').length
+  const downCount=votingRows.filter(r=>r.side==='BAJA').length
+  const waitingCount=votingRows.length-upCount-downCount
   const selected=rows.find(r=>r.id===focus)??rows[0]
-  const selectedRef=(selected.id==='v6'||selected.id==='v6_transformer')?v6?.reference:selected.id==='hybrid'&&matchH?h?.reference_price:selected.id==='backup'?fallback?.reference:live?.reference
+  const selectedRef=selected.id==='hour_selector'?hourSelection?.reference:(selected.id==='v6'||selected.id==='v6_transformer')?v6?.reference:selected.id==='hybrid'&&matchH?h?.reference_price:selected.id==='backup'?fallback?.reference:live?.reference
   const selectedUp=selected.side&&side(selected.up)===selected.side?selected.up:undefined
   const actualQuote=quote.data
   const qnow=actualQuote?actualQuote.server_at+Math.max(0,tick-quote.dataUpdatedAt)/1000:now
@@ -117,7 +123,7 @@ export default function ProView(){
         <div className="pro-vote pro-vote-down"><span><ArrowDownRight size={18} aria-hidden="true"/> BAJAN</span><strong>{downCount}</strong></div>
         <div className="pro-vote pro-vote-wait"><span>SIN SEÑAL</span><strong>{waitingCount}</strong></div>
       </div>
-      <div className="pro-votes-foot"><small>{upCount+downCount} de {rows.length} con señal vigente</small><small>Conteo de señales, no probabilidad</small></div>
+      <div className="pro-votes-foot"><small>{upCount+downCount} de {votingRows.length} con señal vigente</small><small>Conteo de señales, no probabilidad</small></div>
     </section>
     <section className="pro-hero pro-card" aria-label="Predicción de 15 minutos">
       <div className="pro-period"><small>INTERVALO DE 15 MIN</small><b>{time(start)} – {time(end)}</b><span>{selected.label}</span></div>
