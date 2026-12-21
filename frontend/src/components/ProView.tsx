@@ -5,6 +5,8 @@ import {fetchBtcCandles,fetchLiveFeed,fetchHybridPrediction} from '../api'
 import {BtcCandlestickChart} from './BtcCandlestickChart'
 import CoinbaseSpotQuote from './CoinbaseSpotQuote'
 import './pro.css'
+import HourlyPerformance from './HourlyPerformance'
+import type {HourlyIndividual} from './hourlyPerformance'
 
 type Side='SUBE'|'BAJA'
 type Stats={n:number;hits:number}
@@ -12,7 +14,7 @@ type Call={start:number;end:number;made:number;reference:number;directions:Recor
 type AdaptiveCall={start:number;end:number;made:number;reference:number;components:Record<string,number>;scores:Record<string,number>;context:{regime:string;trend:string};flow:{imbalance:number;volume:number;trades:number}|null}
 type V6Call={start:number;end:number;made:number;reference:number;score:number;transformer_score?:number;mode:string;features:Record<string,number>}
 type HourCall={start:number;end:number;made:number;reference:number;score:number;model:string;evidence:{mode:string;hour_n:number;global_n:number}}
-type Status={hour_selector?:{live:HourCall|null;stats:Stats};status:string;server_at:number;updated:number;simulation:boolean;live:Call|null;history:Call[];stats:Record<string,Stats>;book_count:number;book_target:number;depth:string;v6?:{live:V6Call|null;stats:Stats;transformer_stats?:Stats;min_micro:number;coverage:Record<string,number>};adaptive?:{live:AdaptiveCall|null;stats:Record<string,Stats>};recovery?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null};blend?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null;n:number;hits:number}}
+type Status={paired_audit?:{hourly_individual?:HourlyIndividual};hour_selector?:{live:HourCall|null;stats:Stats};status:string;server_at:number;updated:number;simulation:boolean;live:Call|null;history:Call[];stats:Record<string,Stats>;book_count:number;book_target:number;depth:string;v6?:{live:V6Call|null;stats:Stats;transformer_stats?:Stats;min_micro:number;coverage:Record<string,number>};adaptive?:{live:AdaptiveCall|null;stats:Record<string,Stats>};recovery?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null};blend?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null;n:number;hits:number}}
 type Row={id:string;label:string;side?:Side;up?:number;stats?:Stats;hint?:string}
 const cash=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'})
 const pct=(n:number)=>new Intl.NumberFormat('es-US',{minimumFractionDigits:1,maximumFractionDigits:1}).format(100*n)+' %'
@@ -148,6 +150,7 @@ export default function ProView(){
           {!target&&<small className="pro-market-wait" role="status">Reconectando Kalshi · esperando objetivo del contrato vigente</small>}
         </div>
         <div className="pro-fixed-section"><h2>BTC · SELECTOR HORARIO EXPERIMENTAL 15M</h2><span>{time(start)} – {time(end)}{hourSelection?' · Motor: '+(selectorNames[hourSelection.model]??hourSelection.model):' · Esperando selección'}</span><strong className={directionClass(side(hourSelection?.score))}>{side(hourSelection?.score)==='SUBE'?'↑ SUBE':side(hourSelection?.score)==='BAJA'?'↓ BAJA':'EN ESPERA'}</strong><small>Resultado fijo hasta el cierre · Coinbase · Prueba</small></div>
+        <HourlyPerformance now={now} data={d?.paired_audit?.hourly_individual} fresh={fresh}/>
         <p className="pro-market-note">El objetivo Kalshi es informativo; no influye en los motores. Kalshi liquida con el índice BRTI.</p>
       </section>
       <section className="pro-card pro-engines"><div className="pro-card-head"><h2>Motores de predicción</h2><small>Elige uno para ver su señal</small></div>
