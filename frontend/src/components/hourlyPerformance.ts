@@ -12,3 +12,6 @@ export function hourlyRanking(data:HourlyIndividual|undefined,hour:string){
     return [{id,n:s.n,hits:s.hits,precision:s.hits/s.n}]
   }).sort((a,b)=>b.precision-a.precision||b.n-a.n||a.id.localeCompare(b.id))
 }
+
+// Descriptive leaders only: small samples remain visible in the detailed table.
+export const hourlyLeaders=(ranking:ReturnType<typeof hourlyRanking>)=>ranking.filter(r=>r.n>=4).slice(0,3)

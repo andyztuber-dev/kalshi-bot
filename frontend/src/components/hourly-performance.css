@@ -15,3 +15,13 @@
 .pro-hourly td small{font-size:10px;color:#94a3b8}
 .pro-hourly-leader td{color:#42e3ad}
 .pro-hourly p{margin:0;line-height:1.45}
+.pro-hourly-top{gap:10px;padding:12px}
+.pro-hourly-top h3{font-size:13px;letter-spacing:.01em;margin:0;color:#d1fae5}
+.pro-hourly-top-row{display:grid;grid-template-columns:25px minmax(0,1fr) auto;align-items:center;gap:8px;padding-top:8px;border-top:1px solid #22584e}
+.pro-hourly-rank{font-size:20px;line-height:1.2}
+.pro-hourly-top-content{min-width:0;display:grid;gap:4px}
+.pro-hourly-top-content b{font-size:13px;overflow-wrap:anywhere;color:#d1fae5}
+.pro-hourly-top-content small{font-size:10px}
+.pro-hourly-top-row>strong{font-size:19px;color:#42e3ad;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pro-hourly-meter{background:#23453f;height:5px;border-radius:5px;overflow:hidden}
+.pro-hourly-meter i{display:block;height:100%;background:#42e3ad;border-radius:5px}
