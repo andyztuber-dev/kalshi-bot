@@ -7,15 +7,15 @@ import CoinbaseSpotQuote from './CoinbaseSpotQuote'
 import './pro.css'
 import HourlyPerformance from './HourlyPerformance'
 import HourlyDay from './HourlyDay'
-import type {HourlyIndividual} from './hourlyPerformance'
+import {motorNames as selectorNames,type HourlyIndividual} from './hourlyPerformance'
 
 type Side='SUBE'|'BAJA'
 type Stats={n:number;hits:number}
 type Call={start:number;end:number;made:number;reference:number;directions:Record<string,Side|undefined>;actual:Side|null;final:number|null}
 type AdaptiveCall={start:number;end:number;made:number;reference:number;components:Record<string,number>;scores:Record<string,number>;context:{regime:string;trend:string};flow:{imbalance:number;volume:number;trades:number}|null}
-type V6Call={start:number;end:number;made:number;reference:number;score:number;transformer_score?:number;mode:string;features:Record<string,number>}
+type V6Call={start:number;end:number;made:number;reference:number;score:number;regime_score?:number;transformer_score?:number;mode:string;features:Record<string,number>}
 type HourCall={start:number;end:number;made:number;reference:number;score:number;model:string;evidence:{mode:string;hour_n:number;global_n:number}}
-type Status={weighted_hour?:{live:HourCall|null;stats:Stats;paired_original?:{n:number;weighted_hits:number;original_hits:number}};paired_audit?:{hourly_individual?:HourlyIndividual};hour_selector?:{live:HourCall|null;stats:Stats};status:string;server_at:number;updated:number;simulation:boolean;live:Call|null;history:Call[];stats:Record<string,Stats>;book_count:number;book_target:number;depth:string;v6?:{live:V6Call|null;stats:Stats;transformer_stats?:Stats;min_micro:number;coverage:Record<string,number>};adaptive?:{live:AdaptiveCall|null;stats:Record<string,Stats>};recovery?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null};blend?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null;n:number;hits:number}}
+type Status={trials?:{live:(Call & {combined_at:number|null})|null};weighted_hour?:{live:HourCall|null;stats:Stats;paired_original?:{n:number;weighted_hits:number;original_hits:number}};paired_audit?:{hourly_individual?:HourlyIndividual};hour_selector?:{live:HourCall|null;stats:Stats};status:string;server_at:number;updated:number;simulation:boolean;live:Call|null;history:Call[];stats:Record<string,Stats>;book_count:number;book_target:number;depth:string;v6?:{live:V6Call|null;stats:Stats;transformer_stats?:Stats;min_micro:number;coverage:Record<string,number>};adaptive?:{live:AdaptiveCall|null;stats:Record<string,Stats>};recovery?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null};blend?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null;n:number;hits:number}}
 type Row={id:string;label:string;side?:Side;up?:number;stats?:Stats;hint?:string}
 const cash=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'})
 const pct=(n:number)=>new Intl.NumberFormat('es-US',{minimumFractionDigits:1,maximumFractionDigits:1}).format(100*n)+' %'
@@ -29,7 +29,6 @@ const read=async():Promise<Status>=>{
   if(!r.ok)throw Error('Estado no disponible')
   return r.json()
 }
-const selectorNames:Record<string,string>={v5:'V5 principal',v6:'V6 Coinbase',transformer:'Transformer',hybrid:'Híbrido',adaptive:'Consenso',hybrid_adaptive:'Híbrido adaptativo',blend:'V5 + Híbrido',tcn:'TCN',lstm:'LSTM',xgb:'XGBoost',pressure:'Presión',depth:'DeepLOB',regime_candidate:'V6 Régimen'}
 const directionClass=(s?:Side)=>s==='SUBE'?'pro-up':s==='BAJA'?'pro-down':'pro-neutral'
 function Direction({value}:{value?:Side}){return <span className={directionClass(value)}>{value==='SUBE'?<ArrowUpRight size={16}/>:value==='BAJA'?<ArrowDownRight size={16}/>:null}{value??'—'}</span>}
 export default function ProView(){
@@ -64,31 +63,50 @@ export default function ProView(){
   const weightedPair=d?.weighted_hour?.paired_original
   const score=(k:string)=>validScore(adaptive?.scores[k])
   const raw=(k:string)=>validScore(adaptive?.components[k])
-  const rows:Row[]=[
+  const trial=d?.trials?.live
+  const trials=live&&trial&&trial.start===start&&trial.end===end&&trial.made<=now&&trial.reference===live.reference?trial:null
+  const combined=trials&&trials.combined_at!=null&&trials.combined_at>=start&&trials.combined_at<=now?trials.directions:undefined
+  const originalRows:Row[]=[
     {id:'weighted_hour',label:'Selector 70/20/10 · horario',side:side(weightedSelection?.score),up:validScore(weightedSelection?.score),stats:weightedStats,hint:weightedSelection?'Motor: '+(selectorNames[weightedSelection.model]??weightedSelection.model)+' · Prueba · no vota':'Prueba · no vota'},
-    {id:'v6',label:'V6 Coinbase',side:side(v6?.score),up:validScore(v6?.score),stats:d?.v6?.stats,hint:v6?.mode==='micro'?'Prueba · flujo validado':'Prueba · atención de precio'},
+    {id:'v6',label:selectorNames.v6,side:side(v6?.score),up:validScore(v6?.score),stats:d?.v6?.stats,hint:v6?.mode==='micro'?'Prueba · flujo validado':'Prueba · atención de precio'},
     {id:'hour_selector',label:'Selector horario experimental',side:side(hourSelection?.score),up:validScore(hourSelection?.score),stats:d?.hour_selector?.stats,hint:hourSelection?'Motor: '+(selectorNames[hourSelection.model]??hourSelection.model)+' · '+hourSelection.evidence.hour_n+' cierres en esta hora · no vota':'Prueba · no vota'},
-    {id:'v5',label:'V5 principal',side:live?.directions.v5,up:raw('v5'),stats:d?.stats?.v5},
-    {id:'v6_transformer',label:'V6 · Transformer',side:side(v6?.transformer_score),up:validScore(v6?.transformer_score),stats:d?.v6?.transformer_stats,hint:'Prueba independiente'},
-    {id:'hybrid',label:'Híbrido Coinbase',side:side(hscore)??live?.directions.base,up:hscore??raw('hybrid'),stats:d?.stats?.base},
-    {id:'adaptive',label:'Consenso adaptativo',side:side(score('adaptive')),up:score('adaptive'),stats:d?.adaptive?.stats?.adaptive,hint:'Prueba'},
-    {id:'hybrid_adaptive',label:'Híbrido adaptativo',side:side(score('hybrid_adaptive')),up:score('hybrid_adaptive'),stats:d?.adaptive?.stats?.hybrid_adaptive,hint:'Prueba'},
-    {id:'blend',label:'V5 + Híbrido 50/50',side:blend?.direction,stats:d?.blend,hint:'Prueba'},
-    {id:'tcn',label:'TCN',side:side(score('tcn')),up:score('tcn'),stats:d?.adaptive?.stats?.tcn,hint:'Prueba'},
-    {id:'lstm',label:'LSTM',side:side(score('lstm')),up:score('lstm'),stats:d?.adaptive?.stats?.lstm,hint:'Prueba'},
-    {id:'xgb',label:'XGBoost',side:side(raw('xgb')),up:raw('xgb'),hint:'Prueba'},
-    {id:'pressure',label:'Presión por volumen',side:side(raw('pressure')),up:raw('pressure'),hint:'Prueba'},
-    {id:'depth',label:'DeepLOB',side:live?.directions.depth,up:raw('depth'),stats:d?.stats?.depth,hint:live?.directions.depth?'Prueba':d?.depth==='trial'?'Sin muestra':d?.book_target?d.book_count+' / '+d.book_target:'Esperando'},
-    ...(fallback?[{id:'backup',label:'V5 respaldo',side:fallback.direction,hint:'Prueba'}]:[])
+    {id:'v5',label:selectorNames.v5,side:live?.directions.v5,up:raw('v5'),stats:d?.stats?.v5},
+    {id:'transformer',label:selectorNames.transformer,side:side(v6?.transformer_score),up:validScore(v6?.transformer_score),stats:d?.v6?.transformer_stats,hint:'Prueba independiente'},
+    {id:'hybrid',label:selectorNames.hybrid,side:side(hscore)??live?.directions.base,up:hscore??raw('hybrid'),stats:d?.stats?.base},
+    {id:'adaptive',label:selectorNames.adaptive,side:side(score('adaptive')),up:score('adaptive'),stats:d?.adaptive?.stats?.adaptive,hint:'Prueba'},
+    {id:'hybrid_adaptive',label:selectorNames.hybrid_adaptive,side:side(score('hybrid_adaptive')),up:score('hybrid_adaptive'),stats:d?.adaptive?.stats?.hybrid_adaptive,hint:'Prueba'},
+    {id:'blend',label:selectorNames.blend,side:blend?.direction,stats:d?.blend,hint:'Prueba'},
+    {id:'tcn',label:selectorNames.tcn,side:side(score('tcn')),up:score('tcn'),stats:d?.adaptive?.stats?.tcn,hint:'Prueba'},
+    {id:'lstm',label:selectorNames.lstm,side:side(score('lstm')),up:score('lstm'),stats:d?.adaptive?.stats?.lstm,hint:'Prueba'},
+    {id:'xgb',label:selectorNames.xgb,side:side(raw('xgb')),up:raw('xgb'),hint:'Prueba'},
+    {id:'pressure',label:selectorNames.pressure,side:side(raw('pressure')),up:raw('pressure'),hint:'Prueba'},
+    {id:'depth',label:selectorNames.depth,side:live?.directions.depth,up:raw('depth'),stats:d?.stats?.depth,hint:live?.directions.depth?'Prueba':d?.depth==='trial'?'Sin muestra':d?.book_target?d.book_count+' / '+d.book_target:'Esperando'},
+    ...(fallback?[{id:'backup',label:selectorNames.backup,side:fallback.direction,hint:'Prueba'}]:[])
   ]
   // Count only the same current-window signals that are displayed below.
   // Dependent ensembles are counted as rows, not independent probabilities.
-  const votingRows=rows.filter(r=>r.id!=='hour_selector'&&r.id!=='weighted_hour')
+  const votingRows=originalRows.filter(r=>r.id!=='hour_selector'&&r.id!=='weighted_hour')
+  // Extra rows are for display only. Keep the original electorate unchanged.
+  const catalog:Row[]=[
+    ...originalRows,
+    {id:'regime_candidate',label:selectorNames.regime_candidate,side:side(v6?.regime_score),up:validScore(v6?.regime_score)},
+    {id:'cat',label:selectorNames.cat,side:live?.directions.cat},
+    {id:'mix',label:selectorNames.mix,side:live?.directions.mix},
+    {id:'flow',label:selectorNames.flow,side:side(score('flow')),up:score('flow')},
+    ...['three','four','five'].map(id=>({id,label:selectorNames[id],side:combined?.[id]})),
+    ...(!fallback?[{id:'backup',label:selectorNames.backup}]:[])
+  ]
+  const rows:Row[]=catalog.map(r=>{
+    const direction=r.id==='xgb'||r.id==='pressure'?trials?.directions[r.id]??r.side:r.side
+    const stats=d?.paired_audit?.hourly_individual?.models?.[r.id]??r.stats
+    const hint=r.hint??(direction?'Prueba · no vota':'Sin señal')
+    return {...r,stats,side:direction,hint}
+  })
   const upCount=votingRows.filter(r=>r.side==='SUBE').length
   const downCount=votingRows.filter(r=>r.side==='BAJA').length
   const waitingCount=votingRows.length-upCount-downCount
   const selected=rows.find(r=>r.id===focus)??rows[0]
-  const selectedRef=selected.id==='weighted_hour'?weightedSelection?.reference:selected.id==='hour_selector'?hourSelection?.reference:(selected.id==='v6'||selected.id==='v6_transformer')?v6?.reference:selected.id==='hybrid'&&matchH?h?.reference_price:selected.id==='backup'?fallback?.reference:live?.reference
+  const selectedRef=selected.id==='weighted_hour'?weightedSelection?.reference:selected.id==='hour_selector'?hourSelection?.reference:(selected.id==='v6'||selected.id==='transformer'||selected.id==='regime_candidate')?v6?.reference:selected.id==='hybrid'&&matchH?h?.reference_price:selected.id==='backup'?fallback?.reference:live?.reference
   const selectedUp=selected.side&&side(selected.up)===selected.side?selected.up:undefined
   const actualQuote=quote.data
   const qnow=actualQuote?actualQuote.server_at+Math.max(0,tick-quote.dataUpdatedAt)/1000:now
@@ -165,8 +183,8 @@ export default function ProView(){
         <div className="pro-day-tabs" aria-label="Vista de resultados"><button type="button" aria-pressed={engineView==='hours'} onClick={()=>setEngineView('hours')}>24 horas</button><button type="button" aria-pressed={engineView==='engines'} onClick={()=>setEngineView('engines')}>Motores en vivo</button></div>
         {engineView==='hours'?<HourlyDay now={now} data={d?.paired_audit?.hourly_individual} fresh={fresh}/>:<>
         <div className="pro-engine-labels"><span>Motor</span><span>Dirección</span><span>Acierto registrado*</span></div>
-        {rows.map(r=><button className="pro-engine" type="button" key={r.id} aria-pressed={selected.id===r.id} onClick={()=>setFocus(r.id)}><span><b>{r.label}</b>{r.hint&&<small>{r.hint}</small>}</span><Direction value={r.side}/><span className="pro-result">{r.stats?.n?pct(r.stats.hits/r.stats.n):'—'}<small>{r.stats?.n?r.stats.hits+'/'+r.stats.n:'Sin cierres'}</small></span></button>)}
-        <p>* Cierres observados por motor; las muestras pueden ser distintas. El panel V5 conserva las comparaciones emparejadas.</p></>}
+        {rows.map(r=><button className="pro-engine" type="button" key={r.id} aria-pressed={selected.id===r.id} onClick={()=>setFocus(r.id)}><span><b>{r.label}</b>{r.hint&&<small>{r.hint}</small>}</span><Direction value={r.side}/><span className="pro-result">{r.stats?.n?pct(r.stats.hits/r.stats.n):'—'}<small>{r.stats?.n?r.stats.hits+'/'+r.stats.n+' · '+(r.stats.n-r.stats.hits)+(r.stats.n-r.stats.hits===1?' error':' errores'):'Sin cierres'}</small></span></button>)}
+        <p>* Aciertos sobre cierres de todos los días. Cada motor tiene su propio historial. El guion indica que no hay señal vigente. El panel V5 conserva las comparaciones emparejadas.</p></>}
       </section>
     <div className="pro-bottom">
       <section className="pro-card"><div className="pro-card-head"><h2><CheckCircle2 size={17}/> Historial V5</h2><small>Últimos {hist.length} cierres</small></div>
