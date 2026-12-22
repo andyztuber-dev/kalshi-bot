@@ -154,7 +154,7 @@ function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
     {id:'hour_selector',label:'Selector horario experimental',side:side(hourSelection?.score),up:validScore(hourSelection?.score),stats:d?.hour_selector?.stats,hint:hourSelection?'Motor: '+(selectorNames[hourSelection.model]??hourSelection.model)+' · '+hourSelection.evidence.hour_n+' cierres en esta hora · no vota':'Prueba · no vota'},
     {id:'v5',label:selectorNames.v5,side:live?.directions.v5,up:raw('v5'),stats:d?.stats?.v5},
     {id:'transformer',label:selectorNames.transformer,side:side(v6?.transformer_score),up:validScore(v6?.transformer_score),stats:d?.v6?.transformer_stats,hint:'Prueba independiente'},
-    {id:'hybrid',label:selectorNames.hybrid,side:side(hscore)??live?.directions.base,up:hscore??raw('hybrid'),stats:d?.stats?.base},
+    {id:'hybrid',label:selectorNames.hybrid,side:delay?side(raw('hybrid')):(side(hscore)??live?.directions.base),up:hscore??raw('hybrid'),stats:d?.stats?.base},
     {id:'adaptive',label:selectorNames.adaptive,side:side(score('adaptive')),up:score('adaptive'),stats:d?.adaptive?.stats?.adaptive,hint:'Prueba'},
     {id:'hybrid_adaptive',label:selectorNames.hybrid_adaptive,side:side(score('hybrid_adaptive')),up:score('hybrid_adaptive'),stats:d?.adaptive?.stats?.hybrid_adaptive,hint:'Prueba'},
     {id:'blend',label:selectorNames.blend,side:blend?.direction,stats:d?.blend,hint:'Prueba'},
@@ -297,7 +297,7 @@ function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
         {engineView==='hours'?<HourlyDay now={now} data={d?.paired_audit?.hourly_individual} fresh={fresh}/>:<>
         <div className="pro-engine-labels"><span>Motor</span><span>Dirección</span><span>Acierto registrado*</span></div>
         {rows.map(r=><button className="pro-engine" type="button" key={r.id} aria-pressed={selected.id===r.id} onClick={()=>setFocus(r.id)}><span><b>{r.label}</b>{r.hint&&<small>{r.hint}</small>}</span><Direction value={r.side}/><span className="pro-result">{r.stats?.n?pct(r.stats.hits/r.stats.n):'—'}<small>{r.stats?.n?r.stats.hits+'/'+r.stats.n+' · '+(r.stats.n-r.stats.hits)+(r.stats.n-r.stats.hits===1?' error':' errores'):'Sin cierres'}</small></span></button>)}
-        <p>* Aciertos sobre cierres de todos los días. Cada motor tiene su propio historial. El guion indica que no hay señal vigente. El panel V5 conserva las comparaciones emparejadas.</p></>}
+        <p>* Aciertos sobre cierres de todos los días. Cada motor tiene su propio historial. El guion indica que no hay señal vigente.</p></>}
       </section>
       </div>
       <section className="pro-card pro-market" aria-label="Cotización Coinbase y contrato Kalshi">

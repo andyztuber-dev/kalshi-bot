@@ -29,7 +29,7 @@ function stats(slots:Slot[],k:string){
 }
 function download(data:Report){
   const csv=['Inicio Chicago,Inicio UTC,Motor o selector,Motor elegido,Señal,Cierre,Resultado,Cierre verificado USD']
-  for(const row of data.slots)for(const k of keys){
+  for(const row of data.slots.filter(s=>!data.delay||(s.t>=data.first&&s.t<=data.now)))for(const k of keys){
     const s=row.signals[k]
     const result=!s?(row.t>data.now?'Próxima':'Sin señal'):s.actual==null?'Sin cierre':s.signal===s.actual?'Acierto':'Error'
     csv.push([local(row.t),new Date(row.t*1000).toISOString(),names[k],s?names[s.model]??s.model:'',side(s?.signal),side(s?.actual),result,row.review?.verified??''].join(','))

@@ -110,8 +110,12 @@ def delayed_report(minutes:int,report:str,response:Response,start:int=None,end:i
     try:
         with closing(history_panel.reader(ROOT/"journal.sqlite3")) as db:
             if report=="status":
-                heartbeat=json.loads((ROOT/"status.json").read_text())["updated"]
-                return delayed.status(db,minutes,now,heartbeat)
+                snapshot=json.loads((ROOT/"status.json").read_text())
+                result=delayed.status(db,minutes,now,snapshot["updated"])
+                for key in ("book_count","book_target","depth","balanced_fit","balanced_error"):
+                    if key in snapshot:
+                        result[key]=snapshot[key]
+                return result
             if report=="history-panel":
                 return delayed.daily(db,minutes,now,day,compare)
             if start is None or end is None or start<0 or end>now+366*86400 or start%900 or end%900 or not 0<end-start<=32*86400:
