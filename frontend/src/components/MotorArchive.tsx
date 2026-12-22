@@ -3,7 +3,7 @@ import {useQuery} from '@tanstack/react-query'
 import {motorNames} from './hourlyPerformance'
 
 type Signal={model:string;signal:number;actual:number|null}
-type Slot={t:number;signals:Record<string,Signal>;review?:{original:number|null;alternate:number|null;verified:number}}
+type Slot={t:number;signals:Record<string,Signal>;review?:{original:number|null;alternate:number|null;sources:string;verified:number}}
 type Report={start:number;end:number;now:number;first:number;slots:Slot[]}
 type Quality={primary_absent:number;backup:number;absent:number;verified:number;pending:number;recovered:number}
 export type AuditStatus={quality?:Quality;balanced_fit?:{n:number};balanced_error?:string}
@@ -55,7 +55,7 @@ function Breakdown({data}:{data:Report}){
     if(!hours.has(h))hours.set(h,[])
     hours.get(h)!.push(row)
   }
-  const view=mode==='hour'?[...hours].map(([h,s])=>({...stats(s,chosen),k:label(h)})):keys.map(k=>stats(rows,k))
+  const view=mode==='hour'?[...hours].map(([h,s])=>({...stats(s,chosen),k:label(h)})):keys.map(k=>stats(rows,k)).sort((a,b)=>Number(b.n>0)-Number(a.n>0))
   const change=(v:string)=>{setMode(v);setPage(0)}
   const count=mode==='detail'?rows.length:view.length
   const start=mode==="total"?0:page*24
@@ -65,9 +65,9 @@ function Breakdown({data}:{data:Report}){
       <button onClick={()=>download(data)}>Exportar CSV</button>
     </div>
     <div className="hp-tally"><b>{names[chosen]}</b><span className="pro-up">{total.hits} aciertos</span><span className="pro-down">{total.errors} errores</span><strong>{rate(total.hits,total.n)}</strong> · {total.n} cierres</div>
-    <small>{rows.length} intervalos iniciados · Solo se cuentan señales cerradas. Fin excluido. Pulsa un motor para ver sus horas.</small>
+    <small>{rows.length} intervalos iniciados · Solo se cuentan señales cerradas. Fin excluido. Pulsa un motor para ver sus horas. Desliza para ver todas las columnas.</small>
     <p>V7 · {paired.length} cierres comunes · Original {original.hits} aciertos · Pesos en prueba {test.hits} aciertos</p>
-    {corrections.length>0&&<details><summary>{corrections.length} cierres verificados en este rango</summary>{corrections.map(r=><p key={r.t}>{label(r.t)} · Original {r.review?.original??'—'} · V6 {r.review?.alternate??'—'} · Verificado {r.review?.verified} USD</p>)}</details>}
+    {corrections.length>0&&<details><summary>{corrections.length} cierres verificados en este rango</summary>{corrections.map(r=><p key={r.t}>{label(r.t)} · Original {r.review?.original??'—'} · V6 {r.review?.alternate??'—'} · Verificado {r.review?.verified} USD {r.review?.sources.includes("advanced_15m")?"· Vela Coinbase de 15 min confirmada":""}</p>)}</details>}
     <div className="hp-scroll"><table>
       {mode==='detail'?<><thead><tr><th>Inicio</th><th>Motor elegido</th><th>Señal</th><th>Cierre</th><th>Resultado</th></tr></thead>
       <tbody>{rows.slice(start,start+24).map(row=>{

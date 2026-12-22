@@ -63,7 +63,7 @@
  .motor-file table tbody{display:table-row-group}
  .motor-file table tbody tr{display:table-row}
  .motor-file table tbody td,.motor-file table tbody th{padding:7px;text-align:center!important;white-space:nowrap;border-bottom:1px solid #26384d}
- .motor-file table tbody th,.motor-file table thead th:first-child{position:sticky;left:0;background:#101925;text-align:left!important;max-width:125px;white-space:normal}
+ .motor-file table tbody th,.motor-file table thead th:first-child{position:sticky;left:0;background:#101925;text-align:left!important;min-width:125px;max-width:150px;white-space:normal;overflow-wrap:normal}
  .motor-file table thead th:first-child{z-index:2}
  .motor-file table tbody td:before{display:none}
  .motor-file form label{width:100%;justify-content:space-between}

@@ -1,5 +1,6 @@
 """Preserve every issued signal. Never infer a missing forecast from its outcome."""
 import asyncio
+from datetime import datetime,timezone
 import sqlite3
 import time
 from contextlib import closing
@@ -51,6 +52,28 @@ def record(db,row,prices,now):
     return False
 
 
+async def quarter_confirmation(client,t):
+    """Historical, already issued forecasts only. Never carry across a boundary."""
+    end=t+STEP
+    minutes=await candles.candles(client,t,end,60)
+    if not minutes or minutes[-1][0]==end-60:
+        return {}
+    await asyncio.sleep(.6)
+    bars=await candles.candles(client,t,end,STEP)
+    if len(bars)!=1 or bars[0][0]!=t:
+        return {}
+    await asyncio.sleep(.6)
+    iso=lambda x:datetime.fromtimestamp(x,timezone.utc).isoformat()
+    response=await client.get(candles.EXCHANGE,params={"start":iso(t),"end":iso(end),"granularity":STEP})
+    response.raise_for_status()
+    raw=response.json()
+    exact=candles.clean(((c[0],c[3],c[2],c[1],c[4],c[5]) for c in raw
+                          if isinstance(c,list) and len(c)==6),t,end,STEP)
+    if not exact or not (bars[0][4]==exact[0][4]==minutes[-1][4]):
+        return {}
+    return dict(advanced_15m=bars[0][4],exchange_15m=exact[0][4],last_traded_minute=minutes[-1][4])
+
+
 async def reconcile(db,client):
     pending=unresolved(db,time.time())
     # Group nearby requests, leave the first and last minute free for live data.
@@ -71,7 +94,12 @@ async def reconcile(db,client):
             await asyncio.sleep(1)
         for row in batch:
             prices={k:d.get(row["t"]+STEP) for k,d in feeds.items()}
-            record(db,row,dict(prices,quarter=row['quarter']),time.time())
+            if record(db,row,dict(prices,quarter=row['quarter']),time.time()):
+                continue
+            if row["final"] is None and not any(prices.values()) and time.time()>row["t"]+3600:
+                proof=await quarter_confirmation(client,row["t"])
+                if proof:
+                    record(db,row,proof,time.time())
     return 1800
 
 

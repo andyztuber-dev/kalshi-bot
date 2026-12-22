@@ -86,3 +86,17 @@ class Quality(unittest.TestCase):
     def test_direction(self):
         a=dict(latest=[dict(scores={'v6':.4 if i%2 else .6,'transformer':.48}) for i in range(20)])
         self.assertEqual(hour_selector.one_sided(a),{'transformer'})
+
+    def test_official_quarter_confirmation(self):
+        from unittest.mock import patch
+        t=self.t
+        async def proof(other):
+            client=AsyncMock()
+            client.get.return_value=httpx.Response(200,request=httpx.Request("GET","https://example.invalid"),
+                json=[[t,95,105,101,other,2]])
+            minute=[(t+240,101,105,95,103,2)]
+            quarter=[(t,101,105,95,103,2)]
+            with patch.object(quality.candles,'candles',AsyncMock(side_effect=[minute,quarter])),patch.object(asyncio,'sleep',AsyncMock()):
+                return await quality.quarter_confirmation(client,t)
+        self.assertFalse(asyncio.run(proof(102)))
+        self.assertEqual(set(asyncio.run(proof(103)).values()),{103})
