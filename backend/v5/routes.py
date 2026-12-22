@@ -81,3 +81,17 @@ def history_panel_report(response: Response, day: str = None, compare: str = Non
         raise HTTPException(status_code=400,detail="Fecha no disponible")
     except Error:
         raise HTTPException(status_code=503,detail="Preparando archivo diario")
+
+
+@router.get("/motors")
+def motor_report(response: Response, start: int, end: int):
+    from sqlite3 import Error
+    from fastapi import HTTPException
+    from .history_panel import motor_range
+    response.headers["Cache-Control"]="no-store"
+    try:
+        return motor_range(ROOT,time.time(),start,end)
+    except (ValueError,OverflowError):
+        raise HTTPException(status_code=400,detail="Elige hasta 32 días en intervalos de 15 minutos")
+    except Error:
+        raise HTTPException(status_code=503,detail="Registro no disponible")

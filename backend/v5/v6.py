@@ -224,6 +224,7 @@ class Experiment:
         try:self.joint=json.loads((ROOT/"v6_joint.json").read_text())
         except (OSError,ValueError):pass
         self.next_train=0
+        self.balanced=None
 
     async def collect(self):
         now=time.time(); until=STEP-now%STEP
@@ -305,6 +306,15 @@ class Experiment:
         challenger=self.seed.get("regime_candidate")
         if challenger and challenger["asof"]<=t:
             data["regime_score"]=regime_score(challenger,x)
+        candidate=self.balanced
+        if candidate and candidate["asof"]<=t:
+            try:
+                scores=dict(v6_bal=float(score(candidate["v6"],x)),
+                            transformer_bal=v6_transformer.predict(candidate["transformer"],x))
+                if all(math.isfinite(p) and 0<=p<=1 for p in scores.values()):
+                    data.update(scores,balanced_asof=candidate["asof"])
+            except (KeyError,ValueError,TypeError):
+                self.balanced=None
         save(self.db,t,time.time(),ref,data)
         return 3
 

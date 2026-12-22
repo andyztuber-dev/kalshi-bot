@@ -49,6 +49,8 @@ def open_call(db,now,clock=None):
     # All accumulated matched settlements known before the current quarter.
     audit=paired_audit.summarize(db,t,window_days=None)
     hour=datetime.fromtimestamp(t,ZoneInfo("America/Chicago")).strftime("%H")
+    blocked=hour_selector.one_sided(audit)
+    scores={k:v for k,v in scores.items() if k not in blocked or k=="v6"}
     key,evidence=select(scores,audit,hour)
     made=clock() if clock else now
     if not now<=made<t+60:return False

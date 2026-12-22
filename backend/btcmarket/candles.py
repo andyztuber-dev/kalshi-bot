@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 import httpx
+from .read_limit import get as paced_get
 from sqlalchemy import and_
 
 from backend.models.database import SessionLocal, BtcCandle
@@ -110,8 +111,8 @@ async def _fetch_coinbase_window(
     start: datetime, end: datetime, granularity_seconds: int
 ) -> List[dict]:
     async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.get(
-            f"{COINBASE_API}/products/{PRODUCT}/candles",
+        resp = await paced_get(client,
+            f"{COINBASE_API}/products/{PRODUCT}/candles", group="coinbase",
             params={
                 "start": start.isoformat(),
                 "end": end.isoformat(),

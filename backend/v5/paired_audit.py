@@ -58,6 +58,8 @@ def hourly_individual(db,now):
     """Each engine's own settled, timestamped records from its installation."""
     tz=ZoneInfo("America/Chicago")
     models={}
+    from .quality import verified
+    fixes=verified(db,0,now,now)
     def add(t,y,scores):
         hour=datetime.fromtimestamp(t,tz).strftime("%H")
         for k,p in scores.items():
@@ -88,12 +90,12 @@ def hourly_individual(db,now):
             a=json.loads(r["ad"]);raw=a.get("raw",{})
             scores.update({k:a.get(k) for k in ("adaptive","hybrid_adaptive")})
             scores.update({k:raw.get(k) for k in ("tcn","lstm","flow")})
-        add(t,int(r["final"]>c["reference"]),scores)
+        add(t,int(fixes.get(t,r["final"])>c["reference"]),scores)
     for r in db.execute("SELECT * FROM v6_calls WHERE final IS NOT NULL AND checked<=? AND t+900<=?",(now,now)):
         t=r["t"]
         if not settled(t,r["made"],r["checked"],r["reference"],r["final"]):continue
         v=json.loads(r["data"])
-        add(t,int(r["final"]>r["reference"]),{"v6":v.get("score"),"transformer":v.get("transformer_score"),
+        add(t,int(fixes.get(t,r["final"])>r["reference"]),{"v6":v.get("score"),"transformer":v.get("transformer_score"),
              "regime_candidate":v.get("regime_score")})
     for r in db.execute("SELECT * FROM recovery_calls WHERE final IS NOT NULL AND checked<=? AND t+900<=?",(now,now)):
         t=r["t"];c=json.loads(r["data"])
@@ -103,6 +105,8 @@ def hourly_individual(db,now):
     return {"timezone":tz.key,"models":models,"cohort":"individual; dates and denominators differ"}
 
 def matched(db,now,window_days=30):
+    from .quality import verified
+    fixes=verified(db,now-window_days*86400 if window_days is not None else 0,now,now)
     rows=[]; excluded={"unsettled":0,"reference_or_close_mismatch":0,"missing_scores":0,"timing":0}
     for r in db.execute("""SELECT v.t,v.made vm,v.reference,v.final vf,v.checked vc,v.data vd,
                 c.made cm,c.data cd,c.base,c.final cf,c.checked cc,a.made am,a.data ad,b.score blend,b.made bm
@@ -115,7 +119,7 @@ def matched(db,now,window_days=30):
         if not (all(t<=r[k]<t+60 for k in ("vm","cm","am")) and min(r["vc"],r["cc"])>=t+STEP):
             excluded["timing"]+=1;continue
         v,c,a=(json.loads(r[k]) for k in ("vd","cd","ad"))
-        if c.get("reference")!=r["reference"] or r["cf"]!=r["vf"]:
+        if c.get("reference")!=r["reference"] or (r["cf"]!=r["vf"] and t not in fixes):
             excluded["reference_or_close_mismatch"]+=1;continue
         raw=a.get("raw",{})
         scores={"v5":c.get("v5"),"hybrid":r["base"],"v6":v.get("score"),
@@ -127,7 +131,7 @@ def matched(db,now,window_days=30):
                "xgb":raw.get("xgb"),"pressure":raw.get("pressure"),"depth":raw.get("depth"),
                "flow":raw.get("flow"),"blend":r["blend"] if r["bm"] is not None and t<=r["bm"]<t+60 else None}
         scores.update({k:p for k,p in extra.items() if valid(p)})
-        rows.append({"t":t,"y":int(r["vf"]>r["reference"]),"scores":scores,
+        rows.append({"t":t,"y":int(fixes.get(t,r["vf"])>r["reference"]),"scores":scores,
                      "trend":a.get("context",{}).get("trend","unknown"),"regime":a.get("context",{}).get("regime","unknown"),"features":v.get("features",{})})
     return rows,excluded
 

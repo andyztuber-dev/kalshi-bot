@@ -12,7 +12,7 @@ export default function HourlyDay({now,data,fresh}:{now:number;data?:HourlyIndiv
     return {hour,label:hour+'–'+String((i+1)%24).padStart(2,'0'),rank,best:rank.find(r=>r.n>=4)}
   }),[data])
   return <div className="pro-day">
-    <div className="pro-day-caption"><span>24 horas · Chicago</span><span>{fresh?'Actualización automática':'Reconectando'}</span></div>
+    <div className="pro-day-caption"><span>24 horas · Chicago · Orden ajustado por muestra</span><span>{fresh?'Actualización automática':'Reconectando'}</span></div>
     <table className="pro-day-table">
       <thead><tr><th>Hora</th><th>Mejor motor</th><th>Pred.</th><th>Aciertos</th><th>Precisión</th></tr></thead>
       {hours.map(({hour,label,rank,best})=>{

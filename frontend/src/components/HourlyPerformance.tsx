@@ -14,7 +14,7 @@ export default function HourlyPerformance({now,data,fresh}:{now:number;data?:Hou
     {!fresh&&<p role="status" className="pro-hourly-muted">Reconectando · últimos registros disponibles</p>}
     <div className="pro-hourly-best pro-hourly-top">
       <h3>Mejores motores · {hourLabel(hour)}</h3>
-      <small>Historial acumulado · mínimo 4 predicciones cerradas</small>
+      <small>Orden ajustado por muestra · mínimo 4 cierres</small>
       {leaders.length?leaders.map((r,i)=><div key={r.id} className="pro-hourly-top-row">
         <span className="pro-hourly-rank" aria-label={'Puesto '+(i+1)}>{['🥇','🥈','🥉'][i]}</span>
         <div className="pro-hourly-top-content"><b>{names[r.id]??r.id}</b><small>{r.hits}/{r.n} aciertos · {r.n-r.hits} errores</small><div className="pro-hourly-meter" aria-hidden="true"><i style={{width:(r.precision*100)+'%'}}/></div></div>

@@ -1,3 +1,4 @@
+import MotorArchive,{type AuditStatus} from './MotorArchive'
 import HistoryPanel from './HistoryPanel'
 import {useEffect,useMemo,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
@@ -14,11 +15,11 @@ type Side='SUBE'|'BAJA'
 type Stats={n:number;hits:number}
 type Call={start:number;end:number;made:number;reference:number;directions:Record<string,Side|undefined>;actual:Side|null;final:number|null}
 type AdaptiveCall={start:number;end:number;made:number;reference:number;components:Record<string,number>;scores:Record<string,number>;context:{regime:string;trend:string};flow:{imbalance:number;volume:number;trades:number}|null}
-type V6Call={start:number;end:number;made:number;reference:number;score:number;regime_score?:number;transformer_score?:number;mode:string;features:Record<string,number>}
+type V6Call={v6_bal?:number;transformer_bal?:number;start:number;end:number;made:number;reference:number;score:number;regime_score?:number;transformer_score?:number;mode:string;features:Record<string,number>}
 type HourCall={start:number;end:number;made:number;reference:number;score:number;model:string;evidence:{mode:string;hour_n:number;global_n:number}}
 type Four=Common & {v7:number}
 type V7={live:(HourCall & {evidence:{context:{trend?:string;regime?:string}}})|null;stats:Stats;common:Four;trial30:Four;shadow:Record<string,{n:number;raw:number;adjusted:number}>}
-type Status={v7?:V7;historical_hour?:{live:(HourCall & {evidence:{rank:number;hour_hits:number;leader:string}})|null;stats:Stats;common:Common};trials?:{live:(Call & {combined_at:number|null})|null};weighted_hour?:{live:HourCall|null;stats:Stats;paired_original?:{n:number;weighted_hits:number;original_hits:number}};paired_audit?:{mismatches?:{reference:number;close:number};hourly_individual?:HourlyIndividual};hour_selector?:{live:HourCall|null;stats:Stats};status:string;server_at:number;updated:number;simulation:boolean;live:Call|null;history:Call[];stats:Record<string,Stats>;book_count:number;book_target:number;depth:string;v6?:{live:V6Call|null;stats:Stats;transformer_stats?:Stats;min_micro:number;coverage:Record<string,number>};adaptive?:{live:AdaptiveCall|null;stats:Record<string,Stats>};recovery?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null};blend?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null;n:number;hits:number}}
+type Status=AuditStatus & {v7?:V7;historical_hour?:{live:(HourCall & {evidence:{rank:number;hour_hits:number;leader:string}})|null;stats:Stats;common:Common};trials?:{live:(Call & {combined_at:number|null})|null};weighted_hour?:{live:HourCall|null;stats:Stats;paired_original?:{n:number;weighted_hits:number;original_hits:number}};paired_audit?:{mismatches?:{reference:number;close:number};hourly_individual?:HourlyIndividual};hour_selector?:{live:HourCall|null;stats:Stats};status:string;server_at:number;updated:number;simulation:boolean;live:Call|null;history:Call[];stats:Record<string,Stats>;book_count:number;book_target:number;depth:string;v6?:{live:V6Call|null;stats:Stats;transformer_stats?:Stats;min_micro:number;coverage:Record<string,number>};adaptive?:{live:AdaptiveCall|null;stats:Record<string,Stats>};recovery?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null};blend?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null;n:number;hits:number}}
 type Row={id:string;label:string;side?:Side;up?:number;stats?:Stats;hint?:string}
 const cash=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'})
 const pct=(n:number)=>new Intl.NumberFormat('es-US',{minimumFractionDigits:1,maximumFractionDigits:1}).format(100*n)+' %'
@@ -36,27 +37,30 @@ const directionClass=(s?:Side)=>s==='SUBE'?'pro-up':s==='BAJA'?'pro-down':'pro-n
 function Direction({value}:{value?:Side}){return <span className={directionClass(value)}>{value==='SUBE'?<ArrowUpRight size={16}/>:value==='BAJA'?<ArrowDownRight size={16}/>:null}{value??'—'}</span>}
 function BestHours({now,data,fresh,onOpen}:{now:number;data?:HourlyIndividual;fresh:boolean;onOpen:()=>void}){
   const current=hourKey(now)
+  const [rawHours,setRawHours]=useState(false)
   const top=useMemo(()=>Array.from({length:24},(_,i)=>{
     const hour=String(i).padStart(2,'0')
-    const best=hourlyRanking(data,hour).find(r=>r.n>=4)
+    const best=hourlyRanking(data,hour,rawHours).find(r=>r.n>=4)
     return best?{...best,hour}:null
   }).filter((r):r is NonNullable<typeof r>=>!!r)
-    .sort((a,b)=>b.precision-a.precision||b.n-a.n||Number(a.hour)-Number(b.hour)).slice(0,5),[data])
+    .sort((a,b)=>b.order-a.order||b.n-a.n||Number(a.hour)-Number(b.hour)).slice(0,5),[data,rawHours])
   const distance=(h:string)=>(Number(h)-Number(current)+24)%24||24
   const next=top.filter(r=>r.hour!==current).sort((a,b)=>distance(a.hour)-distance(b.hour))[0]
   return <section className="pro-card best-hours" aria-label="Mejores horarios del día">
     <header><div><h2><Trophy size={23} color="#ffc54b"/>Mejores horarios del día</h2>
       <small>Historial completo · Todos los días · Chicago</small></div>
       <span>{fresh?'Actualización cada 15 min':'Actualización pendiente'}</span></header>
+    <div className="hp-options"><button type="button" aria-pressed={!rawHours} onClick={()=>setRawHours(false)}>Ajustado por muestra</button><button type="button" aria-pressed={rawHours} onClick={()=>setRawHours(true)}>Histórico sin ajuste</button></div>
     <div className="best-grid">{top.map(r=><article key={r.hour} className={r.hour===current?'is-current':''}>
       <div>{r.hour===current?<b>AHORA</b>:next===r?<b>PRÓXIMO</b>:null}</div>
       <strong>{hourLabel(r.hour)}</strong><span>{selectorNames[r.id]??r.id}</span>
       <em style={{color:r.precision>=.75?'#53ef9a':r.precision>=.55?'#ffd16e':'#ff788b'}}>{pct(r.precision)}</em>
       <small>{r.hits} {r.hits===1?'acierto':'aciertos'} · {r.n-r.hits} {r.n-r.hits===1?'error':'errores'}</small>
+    {!rawHours&&<small>Índice de orden · {pct(r.order)}</small>}
     <small>Confianza por muestra · {sampleConfidence(r.n)}</small>
     </article>)}</div>
     {!top.length&&<p>Esperando horarios con cuatro cierres por motor.</p>}
-    <footer><small>Ahora {hourLabel(current)} · Mínimo 4 cierres · En empate, más predicciones</small>
+    <footer><small>Ahora {hourLabel(current)} · Mínimo 4 cierres · {rawHours?"Precisión observada":"Orden por límite inferior de Wilson al 95 %. El porcentaje principal muestra aciertos reales."}</small>
       <button type="button" onClick={onOpen}>Ver 24 horas</button></footer>
   </section>
 }
@@ -165,6 +169,8 @@ export default function ProView(){
     {id:'v7',label:'V7 adaptativo',side:side(v7?.score),up:validScore(v7?.score),stats:v7Stats,
       hint:v7?'Motor: '+v7Name+' · no vota':'Sin señal · no vota'},
     ...originalRows.slice(3),
+    {id:'v6_bal',label:selectorNames.v6_bal,side:side(v6?.v6_bal),up:validScore(v6?.v6_bal),hint:'Prueba independiente · no vota'},
+    {id:'transformer_bal',label:selectorNames.transformer_bal,side:side(v6?.transformer_bal),up:validScore(v6?.transformer_bal),hint:'Prueba independiente · no vota'},
     {id:'regime_candidate',label:selectorNames.regime_candidate,side:side(v6?.regime_score),up:validScore(v6?.regime_score)},
     {id:'cat',label:selectorNames.cat,side:live?.directions.cat},
     {id:'mix',label:selectorNames.mix,side:live?.directions.mix},
@@ -182,7 +188,7 @@ export default function ProView(){
   const downCount=votingRows.filter(r=>r.side==='BAJA').length
   const waitingCount=votingRows.length-upCount-downCount
   const selected=rows.find(r=>r.id===focus)??rows[0]
-  const selectedRef=selected.id==='v7'?v7?.reference:selected.id==='historical_hour'?historical?.reference:selected.id==='weighted_hour'?weightedSelection?.reference:selected.id==='hour_selector'?hourSelection?.reference:(selected.id==='v6'||selected.id==='transformer'||selected.id==='regime_candidate')?v6?.reference:selected.id==='hybrid'&&matchH?h?.reference_price:selected.id==='backup'?fallback?.reference:live?.reference
+  const selectedRef=selected.id==='v7'?v7?.reference:selected.id==='historical_hour'?historical?.reference:selected.id==='weighted_hour'?weightedSelection?.reference:selected.id==='hour_selector'?hourSelection?.reference:(selected.id==='v6_bal'||selected.id==='transformer_bal'||selected.id==='v6'||selected.id==='transformer'||selected.id==='regime_candidate')?v6?.reference:selected.id==='hybrid'&&matchH?h?.reference_price:selected.id==='backup'?fallback?.reference:live?.reference
   const selectedUp=selected.side&&side(selected.up)===selected.side?selected.up:undefined
   const actualQuote=quote.data
   const qnow=actualQuote?actualQuote.server_at+Math.max(0,tick-quote.dataUpdatedAt)/1000:now
@@ -288,6 +294,7 @@ export default function ProView(){
     <div className="pro-bottom">
       <Comparison v7={d?.v7} mismatch={d?.paired_audit?.mismatches} common={d?.historical_hour?.common}/>
       <HistoryPanel/>
+      <MotorArchive now={now} audit={d}/>
       <section className="pro-card"><div className="pro-card-head"><h2><CheckCircle2 size={17}/> Historial V5</h2><small>Últimos {hist.length} cierres</small></div>
       <div className="pro-history">{hist.map(x=><span key={x.start} className={x.actual===x.directions.v5?'hit':'miss'} title={time(x.start)+' · '+(x.actual===x.directions.v5?'Acierto':'Error')} aria-label={time(x.start)+' '+(x.actual===x.directions.v5?'Acierto':'Error')}>{x.actual===x.directions.v5?'✓':'×'}</span>)}</div>
       <div className="pro-history-stat"><div><small>Aciertos</small><b className="pro-up">{hits}</b></div><div><small>Errores</small><b className="pro-down">{hist.length-hits}</b></div><div><small>Precisión</small><b>{hist.length?pct(hits/hist.length):'—'}</b></div></div>

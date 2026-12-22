@@ -42,19 +42,20 @@ def network():
             return self.out(h[:,-1]).flatten()
     return Encoder()
 
-def fit(train_x,train_y,cal_x,cal_y,epochs=7):
+def fit(train_x,train_y,cal_x,cal_y,epochs=7,balanced=False):
     import torch
     from sklearn.linear_model import LogisticRegression
     torch.set_num_threads(1);torch.manual_seed(54)
     net=network();optimizer=torch.optim.AdamW(net.parameters(),lr=.002,weight_decay=.02)
     x=torch.tensor(np.asarray(train_x),dtype=torch.float32);y=torch.tensor(np.asarray(train_y),dtype=torch.float32)
+    pos_weight=(len(y)-y.sum())/y.sum().clamp_min(1) if balanced else None
     for _ in range(epochs):
         for ids in torch.randperm(len(x)).split(128):
             optimizer.zero_grad()
-            loss=torch.nn.functional.binary_cross_entropy_with_logits(net(x[ids]),y[ids])
+            loss=torch.nn.functional.binary_cross_entropy_with_logits(net(x[ids]),y[ids],pos_weight=pos_weight)
             loss.backward();optimizer.step()
     net.eval()
     weights={k:v.detach().numpy().tolist() for k,v in net.state_dict().items()}
     z=logits(weights,np.asarray(cal_x))
-    m=LogisticRegression(C=1).fit(z[:,None],cal_y)
+    m=LogisticRegression(C=1,class_weight="balanced" if balanced else None).fit(z[:,None],cal_y)
     return dict(weights=weights,cal_coef=float(m.coef_[0,0]),cal_intercept=float(m.intercept_[0]))

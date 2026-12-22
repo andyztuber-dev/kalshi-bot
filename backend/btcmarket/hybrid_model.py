@@ -2,6 +2,7 @@ import asyncio
 from datetime import datetime
 
 import httpx
+from .read_limit import get as paced_get
 import numpy as np
 import pandas as pd
 
@@ -177,8 +178,8 @@ async def fetch_kalshi_history(limit=200):
             if cursor:
                 params["cursor"] = cursor
 
-            response = await client.get(
-                f"{KALSHI_API}/markets",
+            response = await paced_get(client,
+                f"{KALSHI_API}/markets", group="kalshi",
                 params=params
             )
             response.raise_for_status()

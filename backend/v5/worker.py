@@ -14,6 +14,7 @@ from backend.btcmarket import coinbase_windows as windows
 from . import ROOT, STEP, BOOK_TARGET
 from . import coinbase, depth, journal, models, parallel, recovery, adaptive, sequence, v6, paired_audit, hour_selector, weighted_hour, historical_hour, v7
 from .models import DAY
+from . import quality
 
 log = logging.getLogger("coinbase.v5")
 
@@ -44,6 +45,12 @@ class Experiment:
         hour_selector.init(db)
         weighted_hour.init(db)
         historical_hour.init(db)
+        self.quality_ready=False
+        try:
+            quality.setup(db)
+            self.quality_ready=True
+        except Exception:
+            log.exception("Snapshot unavailable, skipping reconciliation")
         self.v7_ready = False
         try:
             v7.init(db)
@@ -94,6 +101,11 @@ class Experiment:
                 data["v7"] = v7.summary(self.db, now)
             except Exception:
                 log.exception("V7 comparison unavailable")
+        if self.quality_ready:
+            try:
+                data["quality"]=quality.summary(self.db,now)
+            except Exception:
+                log.exception("Quality summary unavailable")
         data.update(self.state,updated=now, issues=list(self.errors),
                     latest_book=self.books[-1][0] if self.books else None,
                     depth_samples=len(self.books))
@@ -217,7 +229,17 @@ class Experiment:
             return 1
         # Coinbase may publish its closed candle a few seconds into the quarter.
         # Recheck the timestamp after I/O, feature construction and inference.
-        recent = await self.observe(t)
+        try:
+            recent = await self.observe(t)
+        except windows.RETRY_ERRORS:
+            recent = []
+        if windows.streak(recent,t)<windows.V5_BARS:
+            # Only exact closed, positive-volume Coinbase minutes; never forward-fill.
+            cached_rows = await asyncio.to_thread(journal.read_candles,self.source,t-300*60,t)
+            merged=windows.clean(cached_rows+recent,t-300*60,t,60)
+            if windows.streak(merged,t)>windows.streak(recent,t):
+                recent=merged
+                self.state["coverage"]=windows.coverage(recent,t,"coinbase_cache")
         n = windows.streak(recent,t)
         if n < windows.V5_BARS:
             if n >= recovery.MINUTES and self.hour is not None:
@@ -434,6 +456,30 @@ class Experiment:
             return max(.25,t+STEP+4-time.time())
         return .5 if now<t+10 else 1
 
+    async def train_balanced(self):
+        path=ROOT/"balanced.json"
+        if path.exists():
+            fitted=json.loads(path.read_text())
+            self.v6.balanced=fitted
+            self.state["balanced_fit"]={k:fitted[k] for k in ("asof","n","test")}
+            if time.time()-fitted["asof"]<7*DAY:
+                return 1800
+        if (not 75<=time.time()%STEP<=590 or self.models is None or
+                self.state.get("annual_n",0)<2000 or self.state.get("depth")=="training"):
+            return 25
+        proc=await asyncio.create_subprocess_exec(sys.executable,"-m","backend.v5.balanced_fit")
+        try:
+            code=await asyncio.wait_for(proc.wait(),160)
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+        if code:
+            self.state["balanced_error"]="fit_failed"
+            return 1800
+        self.state.pop("balanced_error",None)
+        return 1
+
     async def archive_hours(self):
         from . import history_panel
         return await asyncio.to_thread(history_panel.freeze,ROOT,time.time())
@@ -444,7 +490,8 @@ class Experiment:
             ("coverage",self.monitor,15),("training",self.train,90),("annual",self.backfill,20),("book",self.collect,5),
             ("depth",self.train_depth,1800),("adaptive",self.adapt,5),("sequence",self.train_sequence,90),("status",self.publish,3),("hour_selector",lambda:self.select(hour_selector),3),("weighted_hour",lambda:self.select(weighted_hour),3),
             ("historical_hour",lambda:self.select(historical_hour),3),
-            ] + ([("v7",lambda:self.select(v7),3)] if self.v7_ready else []) + ([("v6",self.open_v6,3),("v6_collect",self.v6.collect,15),
+            ] + ([("review",lambda:quality.reconcile(self.db,self.client),300)] if self.quality_ready else [])
+            + ([("v7",lambda:self.select(v7),3)] if self.v7_ready else []) + ([("balanced",self.train_balanced,600),("v6",self.open_v6,3),("v6_collect",self.v6.collect,15),
             ("v6_results",self.v6.settle,20),("v6_train",self.v6.train,120)] if self.v6 else [])))
 
 

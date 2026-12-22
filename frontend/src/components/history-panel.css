@@ -52,3 +52,19 @@
  .hp-recent td:nth-child(4):before{content:"Cierre real"}
  .hp .hp-results{white-space:normal}
 }
+.motor-file input{min-width:0;max-width:100%;color-scheme:dark;background:#0a192c;border:1px solid #335675;border-radius:6px;color:#cdf4ff;padding:8px;font-size:14px}
+.motor-file .hp-options label{margin:0}.motor-file summary{cursor:pointer;margin-top:12px;color:#5ee1e9;font-size:14px}
+.motor-file tbody button{padding:3px 0;background:none;border:none;text-align:left;color:#71e6ee}
+.motor-file .hp-scroll{max-height:510px}
+.motor-file thead th{position:sticky;top:0;z-index:1}
+@media(max-width:760px){
+ .motor-file table{display:table;min-width:640px}
+ .motor-file table thead{display:table-header-group}
+ .motor-file table tbody{display:table-row-group}
+ .motor-file table tbody tr{display:table-row}
+ .motor-file table tbody td,.motor-file table tbody th{padding:7px;text-align:center!important;white-space:nowrap;border-bottom:1px solid #26384d}
+ .motor-file table tbody th,.motor-file table thead th:first-child{position:sticky;left:0;background:#101925;text-align:left!important;max-width:125px;white-space:normal}
+ .motor-file table thead th:first-child{z-index:2}
+ .motor-file table tbody td:before{display:none}
+ .motor-file form label{width:100%;justify-content:space-between}
+}

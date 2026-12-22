@@ -17,6 +17,13 @@ def init(db):
        score REAL NOT NULL CHECK(score BETWEEN 0 AND 1), evidence TEXT NOT NULL)""")
     db.commit()
 
+def one_sided(audit):
+    recent=audit["latest"][:20]
+    if len(recent)<20:
+        return set()
+    return {k for k in CANDIDATES if all(paired_audit.valid(r["scores"].get(k)) for r in recent)
+            and len({r["scores"][k]>=.5 for r in recent})==1}
+
 def select(scores,history,hour):
     """Use only identically matched settled historical windows, with shrinkage."""
     all_stats=history["total"]; hour_stats=history["hours"].get(hour,{"n":0,"models":{}})
@@ -84,7 +91,10 @@ def open_call(db,now,clock=None):
     if opening is None:return False
     ref,scores=opening
     # Only results known at the opening, never the current or future close.
-    history=paired_audit.summarize(db,t)["hourly_votes"]
+    audit=paired_audit.summarize(db,t)
+    history=audit["hourly_votes"]
+    blocked=one_sided(audit)
+    scores={k:v for k,v in scores.items() if k not in blocked or k=="v6"}
     hour=datetime.fromtimestamp(t,ZoneInfo("America/Chicago")).strftime("%H")
     key,evidence=select(scores,history,hour)
     made=clock() if clock else now

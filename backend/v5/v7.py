@@ -8,6 +8,7 @@ from . import STEP, hour_selector, paired_audit
 
 ZONE = ZoneInfo("America/Chicago")
 WEIGHTS = (.35, .25, .20, .10, .10)
+ALT_WEIGHTS = (.20,.20,.15,.30,.15)
 NAMES = ("original", "weighted", "historical", "v7")
 
 
@@ -128,6 +129,19 @@ def open_call(db,now,clock=None):
             scores["flow"] = a.get("raw",{}).get("flow")
     rows,_ = paired_audit.matched(db,t,None)
     key,p,evidence = select(scores,rows,t,ctx)
+    # Paired prospective comparison. No hindsight optimization or live promotion.
+    ranks=evidence["ranks"]
+    if ranks:
+        def estimate(k):
+            r=ranks[k]
+            factors=list(r["factors"])
+            for idx,n in [(0,r["hour_n"]),(1,r["similar_n"])]:
+                factors[idx]=.5+(factors[idx]-.5)*n/(n+16)
+            return sum(a*b for a,b in zip(ALT_WEIGHTS,factors))
+        alt=max(ranks,key=lambda k:(estimate(k),ranks[k]["n"],k))
+        trial=evidence["shadow"].get(alt,{})
+        altp=trial["adjusted"] if trial.get("validated") else scores[alt]
+        evidence["alternative"]=dict(model=alt,score=altp,weights=ALT_WEIGHTS)
     made = clock() if clock else now
     if not now<=made<t+60:
         return False
