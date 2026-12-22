@@ -103,6 +103,7 @@ export default function ProView(){
   const quote=useQuery({queryKey:['btc-live-fallback'],queryFn:fetchLiveFeed,refetchInterval:1000,retry:false})
   const [interval,setIntervalView]=useState<'1m'|'5m'|'15m'>('15m')
   const candles=useQuery({queryKey:['btc-candles',interval,'1d'],queryFn:()=>fetchBtcCandles(interval,'1d'),refetchInterval:15000,retry:1})
+  const [voteGroup,setVoteGroup]=useState<'up'|'down'|'wait'|null>(null)
   const [focus,setFocus]=useState('weighted_hour')
   const [engineView,setEngineView]=useState<'hours'|'engines'>('hours')
   const [chartTarget,setChartTarget]=useState<'kalshi'|'coinbase'>('kalshi')
@@ -184,9 +185,12 @@ export default function ProView(){
     const hint=r.hint??(!direction?'Sin señal':votingRows.some(v=>v.id===r.id)?undefined:'Prueba · no vota')
     return {...r,stats,side:direction,hint}
   })
-  const upCount=votingRows.filter(r=>r.side==='SUBE').length
-  const downCount=votingRows.filter(r=>r.side==='BAJA').length
-  const waitingCount=votingRows.length-upCount-downCount
+  const voteGroups=[
+    {id:'up',title:'SUBEN',signal:'↑ SUBE',icon:<ArrowUpRight size={18} aria-hidden="true"/>,motors:votingRows.filter(r=>r.side==='SUBE')},
+    {id:'down',title:'BAJAN',signal:'↓ BAJA',icon:<ArrowDownRight size={18} aria-hidden="true"/>,motors:votingRows.filter(r=>r.side==='BAJA')},
+    {id:'wait',title:'SIN SEÑAL',signal:'Sin señal',icon:null,motors:votingRows.filter(r=>r.side!=='SUBE'&&r.side!=='BAJA')}
+  ] as const
+  const opened=voteGroups.find(group=>group.id===voteGroup)
   const selected=rows.find(r=>r.id===focus)??rows[0]
   const selectedRef=selected.id==='v7'?v7?.reference:selected.id==='historical_hour'?historical?.reference:selected.id==='weighted_hour'?weightedSelection?.reference:selected.id==='hour_selector'?hourSelection?.reference:(selected.id==='v6_bal'||selected.id==='transformer_bal'||selected.id==='v6'||selected.id==='transformer'||selected.id==='regime_candidate')?v6?.reference:selected.id==='hybrid'&&matchH?h?.reference_price:selected.id==='backup'?fallback?.reference:live?.reference
   const selectedUp=selected.side&&side(selected.up)===selected.side?selected.up:undefined
@@ -227,12 +231,22 @@ export default function ProView(){
     <div className="pro-heading"><div><span className="pro-eyebrow"><Activity size={14}/> COINBASE · BTC/USD</span><h1>Panel de predicción</h1></div><span className={'pro-status '+(fresh?'ready':'')}><i/>{fresh?'Datos actualizados':d?'Reconectando':'Conectando'}</span></div>
     <section className="pro-card pro-votes" aria-label="Resumen de señales de todos los motores">
       <div className="pro-votes-title"><h2>Votos de los motores</h2><small>{time(start)} – {time(end)}</small></div>
-      <div className="pro-votes-counts" role="status" aria-live="polite">
-        <div className="pro-vote pro-vote-up"><span><ArrowUpRight size={18} aria-hidden="true"/> SUBEN</span><strong>{upCount}</strong></div>
-        <div className="pro-vote pro-vote-down"><span><ArrowDownRight size={18} aria-hidden="true"/> BAJAN</span><strong>{downCount}</strong></div>
-        <div className="pro-vote pro-vote-wait"><span>SIN SEÑAL</span><strong>{waitingCount}</strong></div>
+      <div className="pro-votes-counts">
+        {voteGroups.map(({id,title,icon,motors})=>
+          <button type="button" key={id} className={'pro-vote pro-vote-'+id}
+            aria-expanded={voteGroup===id} aria-controls="pro-vote-details"
+            onClick={()=>setVoteGroup(current=>current===id?null:id)}>
+            <span>{icon}{title}</span><strong>{motors.length}</strong>
+          </button>)}
       </div>
-      <div className="pro-votes-foot"><small>{upCount+downCount} de {votingRows.length} con señal vigente</small><small>Conteo de señales, no probabilidad</small></div>
+      <div id="pro-vote-details" hidden={!opened} aria-live="polite">
+        {opened && (opened.motors.length
+          ? <ul className={'pro-vote-list pro-vote-'+opened.id} aria-label={opened.title}>
+              {opened.motors.map(motor=><li key={motor.id}><span>{motor.label}</span><b>{opened.signal}</b></li>)}
+            </ul>
+          : <small>Ningún motor en este grupo para este intervalo.</small>)}
+      </div>
+      <div className="pro-votes-foot"><small>{voteGroups[0].motors.length+voteGroups[1].motors.length} de {votingRows.length} con señal vigente</small><small>Conteo de señales, no probabilidad</small></div>
     </section>
     <section className="pro-hero pro-card" aria-label="Predicción de 15 minutos">
       <div className="pro-period"><small>INTERVALO DE 15 MIN</small><b>{time(start)} – {time(end)}</b><span>{selected.label}</span></div>
