@@ -95,3 +95,29 @@ def motor_report(response: Response, start: int, end: int):
         raise HTTPException(status_code=400,detail="Elige hasta 32 días en intervalos de 15 minutos")
     except Error:
         raise HTTPException(status_code=503,detail="Registro no disponible")
+
+
+@router.get("/delay/{minutes}/{report}")
+def delayed_report(minutes:int,report:str,response:Response,start:int=None,end:int=None,day:str=None,compare:str=None):
+    from contextlib import closing
+    from fastapi import HTTPException
+    from sqlite3 import Error
+    from . import delayed,history_panel
+    response.headers["Cache-Control"]="no-store"
+    if minutes not in (3,5) or report not in ("status","history-panel","motors"):
+        raise HTTPException(404)
+    now=time.time()
+    try:
+        with closing(history_panel.reader(ROOT/"journal.sqlite3")) as db:
+            if report=="status":
+                heartbeat=json.loads((ROOT/"status.json").read_text())["updated"]
+                return delayed.status(db,minutes,now,heartbeat)
+            if report=="history-panel":
+                return delayed.daily(db,minutes,now,day,compare)
+            if start is None or end is None or start<0 or end>now+366*86400 or start%900 or end%900 or not 0<end-start<=32*86400:
+                raise ValueError()
+            return delayed.archive(db,minutes,now,start,end)
+    except ValueError:
+        raise HTTPException(400,detail="Fecha no disponible")
+    except (OSError,Error):
+        raise HTTPException(503,detail="Preparando el panel")

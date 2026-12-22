@@ -19,17 +19,17 @@ type V6Call={v6_bal?:number;transformer_bal?:number;start:number;end:number;made
 type HourCall={start:number;end:number;made:number;reference:number;score:number;model:string;evidence:{mode:string;hour_n:number;global_n:number}}
 type Four=Common & {v7:number}
 type V7={live:(HourCall & {evidence:{context:{trend?:string;regime?:string}}})|null;stats:Stats;common:Four;trial30:Four;shadow:Record<string,{n:number;raw:number;adjusted:number}>}
-type Status=AuditStatus & {v7?:V7;historical_hour?:{live:(HourCall & {evidence:{rank:number;hour_hits:number;leader:string}})|null;stats:Stats;common:Common};trials?:{live:(Call & {combined_at:number|null})|null};weighted_hour?:{live:HourCall|null;stats:Stats;paired_original?:{n:number;weighted_hits:number;original_hits:number}};paired_audit?:{mismatches?:{reference:number;close:number};hourly_individual?:HourlyIndividual};hour_selector?:{live:HourCall|null;stats:Stats};status:string;server_at:number;updated:number;simulation:boolean;live:Call|null;history:Call[];stats:Record<string,Stats>;book_count:number;book_target:number;depth:string;v6?:{live:V6Call|null;stats:Stats;transformer_stats?:Stats;min_micro:number;coverage:Record<string,number>};adaptive?:{live:AdaptiveCall|null;stats:Record<string,Stats>};recovery?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null};blend?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null;n:number;hits:number}}
+type Status=AuditStatus & {observed?:number;comparison?:{n:number;pro:number;m3:number;m5:number};v7?:V7;historical_hour?:{live:(HourCall & {evidence:{rank:number;hour_hits:number;leader:string}})|null;stats:Stats;common:Common};trials?:{live:(Call & {combined_at:number|null})|null};weighted_hour?:{live:HourCall|null;stats:Stats;paired_original?:{n:number;weighted_hits:number;original_hits:number}};paired_audit?:{mismatches?:{reference:number;close:number};hourly_individual?:HourlyIndividual};hour_selector?:{live:HourCall|null;stats:Stats};status:string;server_at:number;updated:number;simulation:boolean;live:Call|null;history:Call[];stats:Record<string,Stats>;book_count:number;book_target:number;depth:string;v6?:{live:V6Call|null;stats:Stats;transformer_stats?:Stats;min_micro:number;coverage:Record<string,number>};adaptive?:{live:AdaptiveCall|null;stats:Record<string,Stats>};recovery?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null};blend?:{live:{start:number;end:number;made:number;reference:number;direction:Side}|null;n:number;hits:number}}
 type Row={id:string;label:string;side?:Side;up?:number;stats?:Stats;hint?:string}
 const cash=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'})
 const pct=(n:number)=>new Intl.NumberFormat('es-US',{minimumFractionDigits:1,maximumFractionDigits:1}).format(100*n)+' %'
 const usd=(n?:number|null)=>typeof n==='number'&&Number.isFinite(n)?cash.format(n):'—'
-const time=(n:number)=>new Date(n*1000).toLocaleTimeString('es-US',{hour:'numeric',minute:'2-digit'})
+const localTime=(n:number)=>new Date(n*1000).toLocaleTimeString('es-US',{hour:'numeric',minute:'2-digit'})
 const side=(p?:number):Side|undefined=>typeof p==='number'&&Number.isFinite(p)&&p>=0&&p<=1?p>=.5?'SUBE':'BAJA':undefined
 const validScore=(p?:number)=>typeof p==='number'&&Number.isFinite(p)&&p>=0&&p<=1?p:undefined
 const countdown=(n:number)=>[Math.floor(Math.max(0,n)/60),Math.max(0,n)%60].map(s=>String(s).padStart(2,'0')).join(':')
-const read=async():Promise<Status>=>{
-  const r=await fetch('/api/v5/status',{cache:'no-store',signal:AbortSignal.timeout(10000)})
+const read=async(delay:number):Promise<Status>=>{
+  const r=await fetch(delay?'/api/v5/delay/'+delay+'/status':'/api/v5/status',{cache:'no-store',signal:AbortSignal.timeout(10000)})
   if(!r.ok)throw Error('Estado no disponible')
   return r.json()
 }
@@ -97,9 +97,13 @@ function Comparison({common,v7,mismatch}:{common?:Common;v7?:V7;mismatch?:{refer
     </details>
   </section>
 }
-export default function ProView(){
-  const q=useQuery({queryKey:['coinbase-v5'],queryFn:read,refetchInterval:5000,retry:1})
-  const hybrid=useQuery({queryKey:['coinbase-hybrid'],queryFn:()=>fetchHybridPrediction('coinbase'),refetchInterval:5000,retry:1})
+export default function ProView({timed=false}:{timed?:boolean}){
+  const [mode,choose]=useState(3)
+  return <Forecast key={timed?mode:0} delay={timed?mode:0} choose={choose}/>
+}
+function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
+  const q=useQuery({queryKey:['coinbase-v5',delay],queryFn:()=>read(delay),refetchInterval:delay?3000:5000,retry:1})
+  const hybrid=useQuery({enabled:!delay,queryKey:['coinbase-hybrid'],queryFn:()=>fetchHybridPrediction('coinbase'),refetchInterval:5000,retry:1})
   const quote=useQuery({queryKey:['btc-live-fallback'],queryFn:fetchLiveFeed,refetchInterval:1000,retry:false})
   const [interval,setIntervalView]=useState<'1m'|'5m'|'15m'>('15m')
   const candles=useQuery({queryKey:['btc-candles',interval,'1d'],queryFn:()=>fetchBtcCandles(interval,'1d'),refetchInterval:15000,retry:1})
@@ -112,13 +116,16 @@ export default function ProView(){
   const d=q.data
   const now=d?d.server_at+Math.max(0,tick-q.dataUpdatedAt)/1000:tick/1000
   const start=Math.floor(now/900)*900,end=start+900
+  const time=delay?(n:number)=>new Date(n*1000).toLocaleTimeString('es-US',{timeZone:'America/Chicago',hour:'numeric',minute:'2-digit'}):localTime
+  const due=start+delay*60
+  const compare=d?.comparison
   const fresh=!!d&&!q.isError&&d.status==='ok'&&now-d.updated<=25
   const live=fresh&&d.live&&d.live.start===start&&d.live.end===end&&d.live.made<=now?d.live:null
   const a=d?.adaptive?.live
   const adaptive=live&&a&&a.start===live.start&&a.end===live.end&&a.reference===live.reference&&a.made<=now?a:null
   const fallback=fresh&&!live&&d?.recovery?.live?.start===start&&d.recovery.live.end===end&&d.recovery.live.made<=now?d.recovery.live:null
   const h=hybrid.data
-  const matchH=!hybrid.isError&&h?.status==='ok'&&h.reference_time===start&&h.due===end&&h.horizon_seconds===900&&typeof h.generated_at==='number'&&h.generated_at>=start&&h.generated_at<start+60&&h.generated_at<=now
+  const matchH=delay===0&&!hybrid.isError&&h?.status==='ok'&&h.reference_time===start&&h.due===end&&h.horizon_seconds===900&&typeof h.generated_at==='number'&&h.generated_at>=start&&h.generated_at<start+60&&h.generated_at<=now
   const hscore=matchH?validScore(h?.prediction?.up==null?undefined:h.prediction.up/100):undefined
   const blend=fresh&&live&&d?.blend?.live?.start===start&&d.blend.live.end===end&&d.blend.live.reference===live.reference&&d.blend.live.made<=now?d.blend.live:null
   const v6=fresh&&d?.v6?.live?.start===start&&d.v6.live.end===end&&d.v6.live.made<=now?d.v6.live:null
@@ -127,9 +134,9 @@ export default function ProView(){
   const weightedCandidate=d?.weighted_hour?.live
   const weightedSelection=fresh&&weightedCandidate?.start===start&&weightedCandidate.end===end&&weightedCandidate.made<=now?weightedCandidate:null
   const hc=d?.historical_hour?.live
-  const historical=fresh&&hc?.start===start&&hc.end===end&&hc.made>=start&&hc.made<=now&&hc.made<start+60?hc:null
+  const historical=fresh&&hc?.start===start&&hc.end===end&&hc.made>=start&&hc.made<=now&&hc.made<start+delay*60+60?hc:null
   const vc=d?.v7?.live
-  const v7=fresh&&vc?.start===start&&vc.end===end&&vc.made>=start&&vc.made<=now&&vc.made<start+60?vc:null
+  const v7=fresh&&vc?.start===start&&vc.end===end&&vc.made>=start&&vc.made<=now&&vc.made<start+delay*60+60?vc:null
   const v7Stats=d?.v7?.stats
   const v7Name=v7?(selectorNames[v7.model]??v7.model):''
   const historicStats=d?.historical_hour?.stats
@@ -183,7 +190,7 @@ export default function ProView(){
     const direction=r.id==='xgb'||r.id==='pressure'?trials?.directions[r.id]??r.side:r.side
     const stats=d?.paired_audit?.hourly_individual?.models?.[r.id]??r.stats
     const hint=r.hint??(!direction?'Sin señal':votingRows.some(v=>v.id===r.id)?undefined:'Prueba · no vota')
-    return {...r,stats,side:direction,hint}
+    return {...r,stats,side:direction,hint,up:delay?(r.up??raw(r.id)):r.up}
   })
   const voteGroups=[
     {id:'up',title:'SUBEN',signal:'↑ SUBE',icon:<ArrowUpRight size={18} aria-hidden="true"/>,motors:votingRows.filter(r=>r.side==='SUBE')},
@@ -228,7 +235,26 @@ export default function ProView(){
   const flow=adaptive?.flow
   const buy=flow&&Number.isFinite(flow.imbalance)&&Math.abs(flow.imbalance)<=1?(1+flow.imbalance)/2:undefined
   return <main className="pro-shell"><div className="pro-wrap">
-    <div className="pro-heading"><div><span className="pro-eyebrow"><Activity size={14}/> COINBASE · BTC/USD</span><h1>Panel de predicción</h1></div><span className={'pro-status '+(fresh?'ready':'')}><i/>{fresh?'Datos actualizados':d?'Reconectando':'Conectando'}</span></div>
+    {!!delay&&<section className="pro-card" style={{display:'grid',gap:12}}>
+      <div style={{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap'}}>
+        <b>Observación inicial</b>
+        {[3,5].map(m=><button key={m} aria-pressed={m===delay} onClick={()=>choose(m)}
+          style={{padding:'10px 14px',borderRadius:8,background:m===delay?'#62ebd4':'#172841',color:m===delay?'#06232a':'#e0ecff',fontWeight:700,cursor:'pointer'}}>
+          {m} min · quedan {15-m} min</button>)}
+      </div>
+      <div style={{display:'flex',flexWrap:'wrap',gap:12,color:'#a8c2da'}}>
+        <span>Chicago · Inicio {time(start)}</span><b style={{color:'#74e8ea'}}>Señal {time(due)}</b><span>Cierre {time(end)}</span>
+      </div>
+      <strong aria-live="polite">{!fresh?'Conectando con Coinbase…':live?'Señal fija desde '+time(live.made)+' · BTC al minuto '+delay+' '+usd(d?.observed):now<due?'Observando · '+countdown(Math.ceil(due-now))+' para la señal':now<due+45?'Confirmando vela de Coinbase…':'Sin señal en este intervalo'}</strong>
+      <small>Prueba independiente · Los puntajes de apertura se ajustan con el movimiento y la volatilidad de Coinbase. La referencia sigue siendo la del inicio.</small>
+      <div style={{borderTop:'1px solid #2a394a',paddingTop:10}}>
+        <b>Selector 70/20/10 · {compare?.n??0} cierres comunes</b>
+        <div style={{display:'flex',gap:16,flexWrap:'wrap',marginTop:8}}>
+          {(['pro','m3','m5'] as const).map((k,i)=><span key={k}>{['Panel Pro','3 min','5 min'][i]} <b style={{color:'#76dfe2'}}>{compare?.n?compare[k]+'/'+compare.n+' · '+pct(compare[k]/compare.n):'—'}</b></span>)}
+        </div>
+      </div>
+    </section>}
+    <div className="pro-heading"><div><span className="pro-eyebrow"><Activity size={14}/> COINBASE · BTC/USD</span><h1>{delay?'Pro · '+delay+' minutos':'Panel de predicción'}</h1></div><span className={'pro-status '+(fresh?'ready':'')}><i/>{fresh?'Datos actualizados':d?'Reconectando':'Conectando'}</span></div>
     <section className="pro-card pro-votes" aria-label="Resumen de señales de todos los motores">
       <div className="pro-votes-title"><h2>Votos de los motores</h2><small>{time(start)} – {time(end)}</small></div>
       <div className="pro-votes-counts">
@@ -250,7 +276,7 @@ export default function ProView(){
     </section>
     <section className="pro-hero pro-card" aria-label="Predicción de 15 minutos">
       <div className="pro-period"><small>INTERVALO DE 15 MIN</small><b>{time(start)} – {time(end)}</b><span>{selected.label}</span></div>
-      <div className="pro-main-signal"><span className={directionClass(selected.side)}>{selected.side??'EN ESPERA'}</span><small>{selected.side?selectedRef?'Referencia '+usd(selectedRef):'Señal vigente':'Sin señal vigente'}</small></div>
+      <div className="pro-main-signal"><span className={directionClass(selected.side)}>{selected.side??(delay&&fresh&&now>=due+45?'SIN SEÑAL':'EN ESPERA')}</span><small>{selected.side?selectedRef?'Referencia '+usd(selectedRef):'Señal vigente':'Sin señal vigente'}</small></div>
       <div className="pro-estimates"><div><small>SUBE</small><strong className="pro-up">{selectedUp===undefined?'—':pct(selectedUp)}</strong></div><div><small>BAJA O IGUAL</small><strong className="pro-down">{selectedUp===undefined?'—':pct(1-selectedUp)}</strong></div><span>Puntajes del modelo, no garantía</span></div>
       <div className="pro-clock"><small><Clock3 size={14}/> CIERRE DEL INTERVALO</small><strong>{countdown(Math.ceil(end-now))}</strong></div>
     </section>
@@ -264,7 +290,7 @@ export default function ProView(){
         <div className="pro-target-tabs" aria-label="Línea de referencia de la gráfica"><button type="button" aria-pressed={chartTarget==='kalshi'} onClick={()=>setChartTarget('kalshi')}>Objetivo Kalshi</button><button type="button" aria-pressed={chartTarget==='coinbase'} onClick={()=>setChartTarget('coinbase')}>Referencia Coinbase</button></div>
         {chartStale&&<p className="pro-notice" role="status">{bars.length?'Historial de velas atrasado':'Esperando velas de Coinbase'}</p>}
         <div className="pro-chart-body" style={{flex:"0 0 auto"}}><BtcCandlestickChart candles={bars} viewKey={interval} showPatterns={false} targetPrice={displayedTarget} targetLabel={displayedLabel}/></div>
-        <div className="pro-chart-footer"><span>Velas y volumen de Coinbase · gráfico UTC</span><span>Última vela (local): {last?time(last.time):'—'}</span></div>
+        <div className="pro-chart-footer"><span>Velas y volumen de Coinbase · gráfico UTC</span><span>Última vela ({delay?'Chicago':'local'}): {last?time(last.time):'—'}</span></div>
       </section>
       <section id="pro-hours" style={{overflowY:"auto",maxHeight:820,flex:"1 0 auto"}} className="pro-card pro-engines"><div className="pro-card-head"><h2>{engineView==='hours'?'Rendimiento por horario':'Motores de predicción'}</h2><small>{engineView==='hours'?'Historial por hora':'Elige uno para ver su señal'}</small></div>
         <div className="pro-day-tabs" aria-label="Vista de resultados"><button type="button" aria-pressed={engineView==='hours'} onClick={()=>setEngineView('hours')}>24 horas</button><button type="button" aria-pressed={engineView==='engines'} onClick={()=>setEngineView('engines')}>Motores en vivo</button></div>
@@ -287,7 +313,7 @@ export default function ProView(){
         <div className="pro-fixed-section"><h2>BTC · SELECTOR HORARIO EXPERIMENTAL 15M</h2><span>{time(start)} – {time(end)}{hourSelection?' · Motor: '+(selectorNames[hourSelection.model]??hourSelection.model):' · Esperando selección'}</span><strong className={directionClass(side(hourSelection?.score))}>{side(hourSelection?.score)==='SUBE'?'↑ SUBE':side(hourSelection?.score)==='BAJA'?'↓ BAJA':'EN ESPERA'}</strong><small>Resultado fijo hasta el cierre · Coinbase · Prueba</small></div>
         <div className="pro-fixed-section historical-signal">
           <h2>Histórico 100 % por hora</h2>
-          <span>{time(start)} – {time(end)} · {historical?'Motor: '+historicModel:now<start+60?'Esperando selección':'Sin señal registrada'}</span>
+          <span>{time(start)} – {time(end)} · {historical?'Motor: '+historicModel:now<due+(delay?45:60)?'Esperando selección':'Sin señal registrada'}</span>
           <strong className={directionClass(side(historical?.score))}>{side(historical?.score)==='SUBE'?'↑ SUBE':side(historical?.score)==='BAJA'?'↓ BAJA':'EN ESPERA'}</strong>
           <small>Todos los días · Misma hora de Chicago · Señal fija</small>
           {historical&&<small>Motor en esta hora: {historical.evidence.hour_hits}/{historical.evidence.hour_n} aciertos al elegir</small>}
@@ -296,7 +322,7 @@ export default function ProView(){
         </div>
         <div className="pro-fixed-section historical-signal">
           <h2>V7 adaptativo · 15 min</h2>
-          <span>{time(start)} – {time(end)} · {v7?'Motor: '+v7Name:now<start+60?'Esperando selección':'Sin señal registrada'}</span>
+          <span>{time(start)} – {time(end)} · {v7?'Motor: '+v7Name:now<due+(delay?45:60)?'Esperando selección':'Sin señal registrada'}</span>
           <strong className={directionClass(side(v7?.score))}>{side(v7?.score)==='SUBE'?'↑ SUBE':side(v7?.score)==='BAJA'?'↓ BAJA':'EN ESPERA'}</strong>
           <small>Coinbase · Señal fija · Prueba independiente</small>
           {v7&&<small>Tendencia {v7.evidence.context.trend??'—'} · Volatilidad {v7.evidence.context.regime??'—'} · Emitida en {(v7.made-start).toFixed(1)} s</small>}
@@ -307,8 +333,8 @@ export default function ProView(){
       </section>
     <div className="pro-bottom">
       <Comparison v7={d?.v7} mismatch={d?.paired_audit?.mismatches} common={d?.historical_hour?.common}/>
-      <HistoryPanel/>
-      <MotorArchive now={now} audit={d}/>
+      <HistoryPanel delay={delay}/>
+      <MotorArchive delay={delay} now={now} audit={d}/>
       <section className="pro-card"><div className="pro-card-head"><h2><CheckCircle2 size={17}/> Historial V5</h2><small>Últimos {hist.length} cierres</small></div>
       <div className="pro-history">{hist.map(x=><span key={x.start} className={x.actual===x.directions.v5?'hit':'miss'} title={time(x.start)+' · '+(x.actual===x.directions.v5?'Acierto':'Error')} aria-label={time(x.start)+' '+(x.actual===x.directions.v5?'Acierto':'Error')}>{x.actual===x.directions.v5?'✓':'×'}</span>)}</div>
       <div className="pro-history-stat"><div><small>Aciertos</small><b className="pro-up">{hits}</b></div><div><small>Errores</small><b className="pro-down">{hist.length-hits}</b></div><div><small>Precisión</small><b>{hist.length?pct(hits/hist.length):'—'}</b></div></div>

@@ -4,7 +4,7 @@ import {motorNames} from './hourlyPerformance'
 
 type Signal={model:string;signal:number;actual:number|null}
 type Slot={t:number;signals:Record<string,Signal>;review?:{original:number|null;alternate:number|null;sources:string;verified:number}}
-type Report={start:number;end:number;now:number;first:number;slots:Slot[]}
+type Report={delay?:number;start:number;end:number;now:number;first:number;slots:Slot[]}
 type Quality={primary_absent:number;backup:number;absent:number;verified:number;pending:number;recovered:number}
 export type AuditStatus={quality?:Quality;balanced_fit?:{n:number};balanced_error?:string}
 const names:Record<string,string>={...motorNames,original:'Selector original',weighted:'Selector 70/20/10',historical:'Histórico 100 %',v7:'V7 adaptativo',v7_test:'V7 · Pesos en prueba'}
@@ -36,7 +36,7 @@ function download(data:Report){
   }
   const a=document.createElement('a')
   a.href=URL.createObjectURL(new Blob(['\ufeff'+csv.join('\r\n')],{type:'text/csv;charset=utf-8'}))
-  a.download='BTC-motores-'+local(data.start).slice(0,10)+'-'+local(data.end).slice(0,10)+'.csv'
+  a.download='BTC-motores-'+(data.delay?data.delay+'min-':'')+local(data.start).slice(0,10)+'-'+local(data.end).slice(0,10)+'.csv'
   a.click()
   setTimeout(()=>URL.revokeObjectURL(a.href),2000)
 }
@@ -80,14 +80,14 @@ function Breakdown({data}:{data:Report}){
     {mode!=="total"&&count>24&&<footer><button disabled={!page} onClick={()=>setPage(page-1)}>Anterior</button>{page+1} / {Math.ceil(count/24)}<button disabled={start+24>=count} onClick={()=>setPage(page+1)}>Siguiente</button></footer>}
   </>
 }
-export default function MotorArchive({now,audit}:{now:number;audit?:AuditStatus}){
+export default function MotorArchive({now,audit,delay=0}:{delay?:number;now:number;audit?:AuditStatus}){
   const end=Math.floor(now/3600)*3600
   const [from,setFrom]=useState(()=>local(end-86400))
   const [until,setUntil]=useState(()=>local(end))
   const [range,setRange]=useState([end-86400,end])
   const [error,setError]=useState('')
-  const q=useQuery({queryKey:['motor-archive',...range.map(String)],queryFn:async():Promise<Report>=>{
-    const r=await fetch('/api/v5/motors?start='+range[0]+'&end='+range[1],{cache:'no-store',signal:AbortSignal.timeout(15000)})
+  const q=useQuery({queryKey:['motor-archive',delay,...range.map(String)],queryFn:async():Promise<Report>=>{
+    const r=await fetch((delay?'/api/v5/delay/'+delay:'/api/v5')+'/motors?start='+range[0]+'&end='+range[1],{cache:'no-store',signal:AbortSignal.timeout(15000)})
     if(!r.ok)throw Error('Archivo no disponible')
     return r.json()
   },refetchInterval:range[1]>=now-900?30000:false,retry:1})
@@ -109,7 +109,7 @@ export default function MotorArchive({now,audit}:{now:number;audit?:AuditStatus}
     {q.data?<><p>Consulta · {local(range[0]).replace('T',' ')} — {local(range[1]).replace('T',' ')} · Registros desde {local(q.data.first).replace('T',' ')}</p><Breakdown key={range.join('-')} data={q.data}/></>:<p>{q.isError?'No se pudo consultar el registro.':'Consultando…'}</p>}
     <details><summary>Control del historial y pruebas de motores</summary>
       {health&&<p>Historial completo · {health.primary_absent} sin V5 principal · {health.backup} con respaldo · {health.absent} sin ninguno de los dos. Cierres reconciliados {health.verified} · recuperados {health.recovered} · pendientes de revisión {health.pending}.</p>}
-      <p>{audit?.balanced_fit?'Reentrenamiento con '+audit.balanced_fit.n+' muestras de Coinbase.':audit?.balanced_error?'Reentrenamiento pendiente de reintento.':'Preparando reentrenamiento.'} V6 equilibrado y Transformer equilibrado se evalúan en paralelo desde su primera emisión.</p>
+      {delay?<p>Archivo independiente · Señales emitidas tras {delay} minutos · Solo cierres de Coinbase</p>:<p>{audit?.balanced_fit?'Reentrenamiento con '+audit.balanced_fit.n+' muestras de Coinbase.':audit?.balanced_error?'Reentrenamiento pendiente de reintento.':'Preparando reentrenamiento.'} V6 equilibrado y Transformer equilibrado se evalúan en paralelo desde su primera emisión.</p>}
       <p>V7 en prueba · Hora 20 %, mercado 20 %, recientes 15 %, equilibrio 30 %, calidad 15 %. Se compara con V7 original sin cambiarlo.</p>
     </details>
   </section>

@@ -45,7 +45,7 @@ function dateLabelISO(t:number){
   const parts=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(t*1000)
   return ['year','month','day'].map(k=>parts.find(p=>p.type===k)?.value).join('-')
 }
-function Recent({slots,now}:{slots:Slot[];now:number}){
+function Recent({slots,now,delay}:{delay:number;slots:Slot[];now:number}){
   const [selector,setSelector]=useState('weighted')
   const [motor,setMotor]=useState('')
   const key=motor||selector
@@ -65,21 +65,21 @@ function Recent({slots,now}:{slots:Slot[];now:number}){
       const s=signals[key],active=t<=now&&now<t+900
       return <tr key={t} className={active?'hp-active':''}><th>{time(t)} – {time(t+900)}{dateLabel.format(t*1000)!==dateLabel.format(now*1000)&&<small>{dateLabel.format(t*1000)}</small>}</th>
         <td>{s?name(s.model):'—'}</td><td>{direction(s?.signal)}</td><td>{direction(s?.actual)}</td>
-        <td>{t>now?'Próxima':!s?now<t+60?'Esperando':'Sin señal':active?'En curso':s.actual==null?'Sin cierre':s.actual===s.signal?<b className="pro-up">✓ Acierto</b>:<b className="pro-down">× Error</b>}</td></tr>
+        <td>{t>now?'Próxima':!s?now<t+(delay?delay*60+45:60)?'Esperando':'Sin señal':active?'En curso':s.actual==null?'Sin cierre':s.actual===s.signal?<b className="pro-up">✓ Acierto</b>:<b className="pro-down">× Error</b>}</td></tr>
     })}</tbody></table></div>
     <footer><b>Total de las dos horas · {motor?name(motor):selectors[selector as keyof typeof selectors]}</b>{tally(slots)}</footer>
   </section>
 }
-export default function HistoryPanel(){
+export default function HistoryPanel({delay=0}:{delay?:number}){
   const [day,setDay]=useState('')
   const [compare,setCompare]=useState('')
   const [top,setTop]=useState(true)
   const [previous,setPrevious]=useState<Report|undefined>(undefined)
-  const q=useQuery({queryKey:['history-panel',day,compare],queryFn:async():Promise<Report>=>{
+  const q=useQuery({queryKey:['history-panel',delay,day,compare],queryFn:async():Promise<Report>=>{
     const params=new URLSearchParams()
     if(day)params.set('day',day)
     if(compare)params.set('compare',compare)
-    const r=await fetch('/api/v5/history-panel?'+params,{cache:'no-store',signal:AbortSignal.timeout(10000)})
+    const r=await fetch((delay?'/api/v5/delay/'+delay:'/api/v5')+'/history-panel?'+params,{cache:'no-store',signal:AbortSignal.timeout(10000)})
     if(!r.ok)throw Error('Archivo no disponible')
     return r.json()
   },refetchInterval:10000,retry:1})
@@ -104,6 +104,6 @@ export default function HistoryPanel(){
           {data.days.filter(x=>x<selected.day).map(x=><option key={x} value={x}>{dateText(x)}</option>)}</select>{other?.reconstructed&&<small>Reconstruida</small>}</label></div>
         <Daily day={selected} other={other} top={top} now={data.now}/></>:!q.isError&&<p>Preparando historial…</p>}
     </section>
-    {recent&&<Recent slots={recent.slots} now={recent.now}/>}
+    {recent&&<Recent delay={delay} slots={recent.slots} now={recent.now}/>}
   </>
 }

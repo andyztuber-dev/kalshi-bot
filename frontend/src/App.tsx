@@ -4,12 +4,12 @@ import { BtcMarketView } from './components/BtcMarketView'
 const GoldView = lazy(() => import('./components/GoldView'))
 const ProView = lazy(() => import('./components/ProView'))
 
-type View = 'BTC' | 'ORO' | 'PRO' | 'advanced'
+type View = 'BTC' | 'ORO' | 'PRO' | 'TIMING' | 'advanced'
 
 function App() {
   const [asset,setAsset]=useState<View>(() => {
     const tab = new URLSearchParams(location.search).get('asset')
-    return tab === 'oro' || tab === 'gold' ? 'ORO' : (tab === 'v5' || tab === 'pro') ? 'PRO' : tab === 'advanced' ? 'advanced' : 'BTC'
+    return tab === 'timing' ? 'TIMING' : tab === 'oro' || tab === 'gold' ? 'ORO' : (tab === 'v5' || tab === 'pro') ? 'PRO' : tab === 'advanced' ? 'advanced' : 'BTC'
   })
   const advanced = asset === 'advanced'
   const bitcoin = asset === 'BTC' || advanced
@@ -24,8 +24,8 @@ function App() {
     <div style={{display:'flex',flexDirection:'column',height:'100dvh',minWidth:0,background:'#0b111b',color:'#e7edf6'}}>
       <header style={{display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:8,padding:'12px 16px',borderBottom:'1px solid #263344',flexShrink:0}}>
         <div className="flex flex-wrap gap-2 max-[480px]:gap-1 max-[480px]:text-xs">
-          {(['BTC','ORO','PRO'] as const).map(a=><button key={a} aria-pressed={asset===a} onClick={()=>selectTab(a)}
-            className="py-2 px-3.5 max-[480px]:px-2" style={{background:asset===a?'#29456b':'#131e2e',color:'#e7edf6',border:'1px solid #40536b',borderRadius:6}}>{a==='PRO'?'Panel Pro':a+' / USD'}</button>)}
+          {(['BTC','ORO','TIMING','PRO'] as const).map(a=><button key={a} aria-pressed={asset===a} onClick={()=>selectTab(a)}
+            className="py-2 px-3.5 max-[480px]:px-2" style={{background:asset===a?'#29456b':'#131e2e',color:'#e7edf6',border:'1px solid #40536b',borderRadius:6}}>{a==='TIMING'?'Pro 3/5 min':a==='PRO'?'Panel Pro':a+' / USD'}</button>)}
         </div>
         <div className="flex items-center gap-2 justify-between sm:gap-5 max-sm:w-full text-xs">
           <span style={{color:'#a0aec0'}}><span className="max-[380px]:hidden">Análisis predictivo · </span>Sin órdenes</span>
@@ -36,7 +36,7 @@ function App() {
         </div>
       </header>
       {bitcoin?<BtcMarketView advanced={advanced}/>:
-        <Suspense fallback={<div style={{padding:20}}>Cargando panel…</div>}>{asset==='ORO'?<GoldView/>:<ProView/>}</Suspense>}
+        <Suspense fallback={<div style={{padding:20}}>Cargando panel…</div>}>{asset==='ORO'?<GoldView/>:<ProView key={asset} timed={asset==='TIMING'}/>}</Suspense>}
     </div>
   )
 }
