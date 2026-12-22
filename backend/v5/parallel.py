@@ -122,6 +122,8 @@ def combine(db,t,now):
 
 
 def summary(db,now,side,outcome):
+    from .quality import verified
+    fixes=verified(db,0,now,now)
     stats = {k:dict(n=0,hits=0,v5_hits=0,paired=0,base_hits=0,blend_hits=0,paired_hits=0)
              for k in KEYS}
     result = dict(stats=stats,latest=[],live=None)
@@ -130,7 +132,7 @@ def summary(db,now,side,outcome):
             WHERE a.made<=? ORDER BY a.t DESC""",(now,)):
         t = row["t"]
         data = json.loads(row["data"])
-        actual = outcome(data,row["final"]) if row["final"] is not None else None
+        actual = outcome(data,fixes.get(row["t"],row["final"])) if row["final"] is not None else None
         paired = row["combined_at"] is not None and row["combined_at"]<=now
         values = {k:side(row[k]) for k in KEYS if row[k] is not None and
                   (k in ("xgb","pressure") or paired)}

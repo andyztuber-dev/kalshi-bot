@@ -137,14 +137,18 @@ def matched(db,now,window_days=30):
 
 def summarize(db,now,window_days=30):
     rows,excluded=matched(db,now,window_days)
-    differences=db.execute("""SELECT sum(json_extract(c.data,'$.reference') IS NOT v.reference),
-            sum(c.final!=v.final) FROM calls c JOIN v6_calls v USING(t) JOIN adaptive_calls a USING(t)
+    from .quality import verified
+    fixes=verified(db,0,now,now)
+    comparisons=db.execute("""SELECT c.t,json_extract(c.data,'$.reference') IS NOT v.reference,
+            c.final!=v.final FROM calls c JOIN v6_calls v USING(t) JOIN adaptive_calls a USING(t)
             WHERE c.t>=? AND c.t+900<=? AND c.final IS NOT NULL AND v.final IS NOT NULL
-            AND max(c.checked,v.checked)<=?""",(now-window_days*86400 if window_days is not None else 0,now,now)).fetchone()
+            AND max(c.checked,v.checked)<=?""",(now-window_days*86400 if window_days is not None else 0,now,now)).fetchall()
+    differences=(sum(r[1] for r in comparisons),sum(r[2] for r in comparisons))
+    pending=sum(r[2] for r in comparisons if r[0] not in fixes)
     challenger=[r for r in rows if "regime_candidate" in r["scores"]]
     recent=rows[:20]
     return {"window_days":window_days,"asof":now,"weak_margin":WEAK_MARGIN,"excluded":excluded,
-            "mismatches":{"reference":differences[0] or 0,"close":differences[1] or 0},
+            "mismatches":{"reference":differences[0] or 0,"close":differences[1] or 0,"pending_close":pending},
             "all":report(rows),"last20":report(recent),"hourly_votes":hourly_votes(rows),"hourly_individual":hourly_individual(db,now),
             "regime_candidate":report(challenger,("v6","regime_candidate")),
             "optional_pairs":{k:report([r for r in rows if k in r["scores"]],("v6",k)) for k in OPTIONAL},

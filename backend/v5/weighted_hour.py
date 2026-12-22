@@ -60,14 +60,16 @@ def open_call(db,now,clock=None):
     return r.rowcount==1
 
 def summary(db,now):
+    from .quality import verified
+    fixes=verified(db,0,now,now)
     result=hour_selector.summary(db,now,table="weighted_hour_calls")
     # Compare original and weighted signals on the exact same settled intervals.
     n=hits=old_hits=0
-    for r in db.execute("""SELECT w.score ws,h.score hs,v.final,v.reference
+    for r in db.execute("""SELECT v.t,w.score ws,h.score hs,v.final,v.reference
         FROM weighted_hour_calls w JOIN hour_selector_calls h USING(t) JOIN v6_calls v USING(t)
         WHERE w.reference=v.reference AND h.reference=v.reference
         AND w.made<=? AND h.made<=? AND v.checked<=? AND v.checked>=v.t+900 AND v.final IS NOT NULL""",(now,now,now)):
-        y=int(r["final"]>r["reference"]); n+=1
+        y=int(fixes.get(r["t"],r["final"])>r["reference"]); n+=1
         hits+=int((r["ws"]>=.5)==y);old_hits+=int((r["hs"]>=.5)==y)
     result["paired_original"]={"n":n,"weighted_hits":hits,"original_hits":old_hits}
     return result

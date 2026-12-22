@@ -103,6 +103,8 @@ def save(db,t,now,raw,context,flow,clock=None):
 
 
 def summarize(db,now):
+    from .quality import verified
+    fixes=verified(db,0,now,now)
     keys=("adaptive","hybrid_adaptive","tcn","lstm","flow")
     stats={k:dict(n=0,hits=0,v5_hits=0,brier=0.,v5_brier=0.) for k in keys}
     live=None; recent=[]; first=None; flow_count=0; pending=0; missing=0
@@ -114,7 +116,7 @@ def summarize(db,now):
         flow_count+=int(bool(d.get("flow")))
         scores={k:d[k] for k in ("adaptive","hybrid_adaptive")}
         scores.update({k:d["raw"][k] for k in ("tcn","lstm","flow") if k in d["raw"]})
-        actual=None if row["final"] is None or row["checked"] is None or row["checked"]>now else int(row["final"]>o["reference"])
+        actual=None if row["final"] is None or row["checked"] is None or row["checked"]>now else int(fixes.get(row["t"],row["final"])>o["reference"])
         if actual is not None:
             for k,p in scores.items():
                 s=stats[k]; s["n"]+=1; s["hits"]+=int((p>=.5)==actual)

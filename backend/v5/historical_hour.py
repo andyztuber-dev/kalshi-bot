@@ -85,15 +85,17 @@ def open_call(db, now, clock=None):
 
 
 def summary(db, now):
+    from .quality import verified
+    fixes=verified(db,0,now,now)
     result = hour_selector.summary(db, now, table="historical_hour_calls")
     counts = dict(n=0, original=0, weighted=0, historical=0)
-    for r in db.execute("""SELECT h.score original,w.score weighted,x.score historical,v.final,v.reference
+    for r in db.execute("""SELECT v.t,h.score original,w.score weighted,x.score historical,v.final,v.reference
         FROM historical_hour_calls x JOIN weighted_hour_calls w USING(t)
         JOIN hour_selector_calls h USING(t) JOIN v6_calls v USING(t)
         WHERE h.reference=v.reference AND w.reference=v.reference AND x.reference=v.reference
         AND v.final IS NOT NULL AND v.checked BETWEEN v.t+900 AND ?
         AND max(h.made,w.made,x.made)<=?""", (now,now)):
-        up = r["final"] > r["reference"]
+        up = fixes.get(r["t"],r["final"]) > r["reference"]
         counts["n"] += 1
         for k in ("original","weighted","historical"):
             counts[k] += int((r[k]>=.5)==up)

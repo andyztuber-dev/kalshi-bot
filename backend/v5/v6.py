@@ -377,11 +377,13 @@ class Experiment:
         return 300
 
     def summary(self,now):
+        from .quality import verified
+        fixes=verified(self.db,0,now,now)
         ys=[];ps=[];base=[];ty=[];tp=[];ry=[];rp=[];rb=[];v5=[];hybrid=[];pairs=[];recent=[];live=None;coverage={};aux={}
         for r in self.db.execute("""SELECT v.*,c.data AS old,c.base AS hybrid,c.final AS old_final,c.checked AS old_checked FROM v6_calls v
               LEFT JOIN calls c USING(t) WHERE v.made<=? ORDER BY v.t DESC""",(now,)):
             d=json.loads(r["data"]);t=r["t"]
-            actual=int(r["final"]>r["reference"]) if r["final"] is not None and r["checked"]<=now and t+STEP<=now else None
+            actual=int(fixes.get(r["t"],r["final"])>r["reference"]) if r["final"] is not None and r["checked"]<=now and t+STEP<=now else None
             for k in d["features"]:coverage[k]=coverage.get(k,0)+1
             if actual is not None:
                 ys.append(actual);ps.append(d["score"]);base.append(d["price_score"])
@@ -391,7 +393,7 @@ class Experiment:
                 if r["old"]:
                     old=json.loads(r["old"])
                     if (old["reference"]==r["reference"] and r["hybrid"] is not None
-                            and r["old_final"]==r["final"] and r["old_checked"] is not None
+                            and (r["old_final"]==r["final"] or (t in fixes and r["old_final"] is not None)) and r["old_checked"] is not None
                             and t+STEP<=r["old_checked"]<=now):
                         pairs.append((actual,d["score"]));v5.append(old["v5"]);hybrid.append(r["hybrid"])
             if len(recent)<20:

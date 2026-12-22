@@ -151,6 +151,8 @@ def open_call(db,now,clock=None):
 
 
 def summary(db,now):
+    from .quality import verified
+    fixes=verified(db,0,now,now)
     out = hour_selector.summary(db,now,"v7_calls")
     first = db.execute("SELECT min(t) FROM v7_calls").fetchone()[0]
     counts = dict.fromkeys((*NAMES,"n"),0)
@@ -163,7 +165,7 @@ def summary(db,now):
         LEFT JOIN historical_hour_calls x ON x.t=z.t AND x.reference=z.reference AND x.made<=?
         WHERE z.reference=v.reference AND z.made<=? AND v.final IS NOT NULL
         AND v.checked BETWEEN v.t+900 AND ?""",(now,)*5):
-        up = r["final"]>r["reference"]
+        up = fixes.get(r["t"],r["final"])>r["reference"]
         for k,s in json.loads(r["evidence"])["shadow"].items():
             b = shadow.setdefault(k,dict(n=0,raw=0,adjusted=0))
             b["n"] += 1

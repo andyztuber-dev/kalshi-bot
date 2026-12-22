@@ -187,6 +187,8 @@ def settle(db,t,price,now):
 
 
 def summarize(db,now):
+    from .quality import verified
+    fixes=verified(db,0,now,now)
     current = int(now//STEP)*STEP
     first = db.execute("SELECT first FROM experiment").fetchone()[0]
     blend_first = db.execute("SELECT first FROM blend_experiment WHERE id=1").fetchone()[0]
@@ -206,7 +208,7 @@ def summarize(db,now):
         scores = {k:data[k] for k in NAMES if k in data}
         if row["base"] is not None:
             scores["base"] = row["base"]
-        actual = None if row["final"] is None else outcome(data,row["final"])
+        actual = None if row["final"] is None else outcome(data,fixes.get(row["t"],row["final"]))
         # Same immutable opening and closing prices for all three. Keep this
         # denominator independent of the original 500-pair study and recovery.
         if row["blend"] is not None and row["blend_made"] <= now:
@@ -252,7 +254,7 @@ def summarize(db,now):
                     only_base += int(base_ok and not right)
         if len(recent)<20 or t==current:
             item = dict(start=t, end=t+STEP, made=row["made"], reference=data["reference"],
-                        final=row["final"],actual=actual, directions={k:side(v) for k,v in scores.items()},
+                        final=fixes.get(row["t"],row["final"]),actual=actual, directions={k:side(v) for k,v in scores.items()},
                         number=row["paired"],no_close=overdue)
             if row["blend"] is not None and row["blend_made"] <= now:
                 item["directions"]["blend"] = side(row["blend"])

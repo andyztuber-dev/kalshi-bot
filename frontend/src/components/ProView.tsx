@@ -66,7 +66,7 @@ function BestHours({now,data,fresh,onOpen}:{now:number;data?:HourlyIndividual;fr
 }
 
 type Common={n:number;original:number;weighted:number;historical:number}
-function Comparison({common,v7,mismatch}:{common?:Common;v7?:V7;mismatch?:{reference:number;close:number}}){
+function Comparison({common,v7,mismatch}:{common?:Common;v7?:V7;mismatch?:{reference:number;close:number;pending_close?:number}}){
   const [view,setView]=useState<'all'|'trial'|'old'>('all')
   const group=view==='old'?common:view==='trial'?v7?.trial30:v7?.common
   const labels={original:'Original',weighted:'70/20/10',historical:'Histórico',v7:'V7'}
@@ -90,7 +90,7 @@ function Comparison({common,v7,mismatch}:{common?:Common;v7?:V7;mismatch?:{refer
     <details style={{marginTop:12,fontSize:13,lineHeight:1.6,color:'#b9cbe4'}}>
       <summary style={{cursor:'pointer'}}>Control de calidad · V7</summary>
       <p>35 % hora de Chicago · 25 % tendencia y volatilidad · 20 % últimos 20 · 10 % equilibrio SUBE/BAJA · 10 % calidad de probabilidades.</p>
-      {mismatch&&<p>Auditoría de motores en 30 días · Diferencias de apertura {mismatch.reference} · de cierre {mismatch.close}. Pueden coincidir.</p>}
+      {mismatch&&<p>Auditoría de motores en 30 días · Diferencias de apertura {mismatch.reference} · Diferencias de cierre originales {mismatch.close} · Por verificar {mismatch.pending_close??"—"}</p>}
       <p>Pruebas paralelas de recalibración · Aciertos sobre cierres nuevos</p>
       {Object.entries(v7?.shadow??{}).map(([k,r])=><p key={k}>{selectorNames[k]??k} · Original {r.raw}/{r.n} · Ajustado {r.adjusted}/{r.n}</p>)}
       {!Object.keys(v7?.shadow??{}).length&&<p>Esperando cierres de prueba.</p>}

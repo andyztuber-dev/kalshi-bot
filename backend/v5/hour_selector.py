@@ -105,6 +105,8 @@ def open_call(db,now,clock=None):
     return r.rowcount==1
 
 def summary(db,now,table="hour_selector_calls"):
+    from .quality import verified
+    fixes=verified(db,0,now,now)
     if table not in ("hour_selector_calls","weighted_hour_calls","historical_hour_calls","v7_calls"):raise ValueError("unknown selector journal")
     latest=[];n=hits=base_hits=0;loss=base_loss=0.;live=None;chosen={}
     for r in db.execute(f"""SELECT h.*,v.final,v.checked,v.reference vr,v.data vd
@@ -113,7 +115,7 @@ def summary(db,now,table="hour_selector_calls"):
         actual=None
         if (r["reference"]==r["vr"] and r["final"] is not None and r["checked"] is not None
             and t+STEP<=r["checked"]<=now and paired_audit.valid(base)):
-            actual=int(r["final"]>r["reference"]);n+=1
+            actual=int(fixes.get(r["t"],r["final"])>r["reference"]);n+=1
             hits+=int((p>=.5)==actual);base_hits+=int((base>=.5)==actual)
             loss+=(p-actual)**2;base_loss+=(base-actual)**2
             s=chosen.setdefault(r["model"],{"n":0,"hits":0});s["n"]+=1;s["hits"]+=int((p>=.5)==actual)
