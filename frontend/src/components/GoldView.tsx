@@ -1,11 +1,12 @@
+import GoldPanel from './GoldPanel'
 import {useState,useEffect} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import './gold.css'
 
 type Point=[number,number]
 type Call={t:number,made:number,ref:number,hybrid:number,empirical:number,final:number|null}
-type Data={
-  server_at:number,status:'ok'|'weekend'|'offline'|'starting'|'stale',
+export type Data={
+  bars?:number[][],server_at:number,status:'ok'|'weekend'|'offline'|'starting'|'stale',
   quote?:{price:number,bid:number,ask:number,ts:number},ticks?:Point[],week:Point[],
   live?:Call,anchor?:{t:number},history?:Call[],
   stats?:{n:number,pending:number,missing:number,hybrid:number,empirical:number},
@@ -63,7 +64,7 @@ export default function GoldView(){
     d.anchor?.t===next-900?'Referencia guardada. Próximo cálculo a las '+date(next):
     now%900<60?'Esperando precio de apertura…':'Próxima referencia · '+date(next)
   const recent=(d.ticks?.length??0)>1&&fresh
-  return <main className="gold15"><div className="auwrap">
+  return <main className="pro-shell"><GoldPanel d={d} now={now} status={status} fresh={!!fresh} remaining={remaining}/><details className="gold15"><summary style={{cursor:"pointer",padding:18}}>Vista clásica · Gráficas, historial y prueba histórica</summary><div className="auwrap">
     <div className="growAu"><h1>Oro · XAU/USD</h1><strong>{status}</strong></div>
     <small>15 minutos · Dólares por onza troy · Solo simulación · Hora local</small>
     <div className="augrid">
@@ -94,5 +95,5 @@ export default function GoldView(){
       <p>Modelo experimental entrenado con barras de 2022 a julio de 2025. Combina regresión logística y frecuencia de subidas tras movimientos similares. La muestra histórica no demuestra una ventaja.</p>
       <small>Se fija el primer precio medio fresco de cada cuarto de hora durante su primer minuto. Si falta una referencia, se omite ese resultado.</small>
     </article>
-  </div></main>
+  </div></details></main>
 }

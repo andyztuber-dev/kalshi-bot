@@ -80,6 +80,7 @@ def connect(path):
         t INTEGER PRIMARY KEY REFERENCES refs(t), made REAL NOT NULL CHECK(made>=t AND made<t+60),
         hybrid REAL NOT NULL CHECK(hybrid BETWEEN 0 AND 1),
         empirical REAL NOT NULL CHECK(empirical BETWEEN 0 AND 1), bin TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS bars(t INTEGER PRIMARY KEY,o REAL,h REAL,l REAL,c REAL,stamp REAL);
       CREATE TABLE IF NOT EXISTS ticks(t INTEGER PRIMARY KEY,price REAL);
     """)
     return db
@@ -93,6 +94,10 @@ def record(db,q,now,clock=time.time):
     with db:
         db.execute("INSERT OR IGNORE INTO ticks VALUES(?,?)",(int(ts//60)*60,q["price"]))
         db.execute("DELETE FROM ticks WHERE t<?",(now-2*86400,))
+        db.execute("""INSERT INTO bars VALUES(?,?,?,?,?,?) ON CONFLICT(t) DO UPDATE SET
+            h=max(h,excluded.h),l=min(l,excluded.l),c=excluded.c,stamp=excluded.stamp
+            WHERE excluded.stamp>=stamp""",(int(ts//60)*60,*([q["price"]]*4),ts))
+        db.execute("DELETE FROM bars WHERE t<?",(now-2*86400,))
         if not t<=ts<=now<t+60:
             return
         ins=db.execute("INSERT OR IGNORE INTO refs VALUES(?,?,?,?)",(t,q["price"],ts,now))
@@ -129,7 +134,8 @@ def snapshot(db,now):
     anchor=db.execute("SELECT t,price FROM refs WHERE t=?",(t,)).fetchone()
     ticks=[tuple(r) for r in db.execute("SELECT t,price FROM ticks WHERE t>=? ORDER BY t",(now-21600,))]
     return dict(live=live,anchor=dict(anchor) if anchor else None,history=[dict(r) for r in rows[:20]],
-                stats=stats,ticks=ticks,updated=now)
+                stats=stats,ticks=ticks,updated=now,
+                bars=[tuple(r) for r in db.execute("SELECT t,o,h,l,c FROM bars ORDER BY t DESC LIMIT 1440")][::-1])
 
 
 _state={}
@@ -176,7 +182,7 @@ async def hourly():
 
 @router.on_event("startup")
 async def start_gold():
-    _tasks.extend([asyncio.create_task(monitor()),asyncio.create_task(hourly())])
+    _tasks.extend([asyncio.create_task(monitor()),asyncio.create_task(hourly()),asyncio.create_task(monitor_pro())])
 
 
 @router.on_event("shutdown")
@@ -208,3 +214,33 @@ def status(response:Response):
         out["live"]=None
     out["status"]=state
     return out
+
+
+_pro={}
+
+def read_pro():
+    from .gold_pro import refresh
+    ROOT.mkdir(parents=True,exist_ok=True)
+    with closing(connect(ROOT/"spot.sqlite3")) as db:
+        return refresh(db)
+
+async def monitor_pro():
+    global _pro
+    previous=None
+    while True:
+        try:
+            now=time.time()
+            signature=(int(now//900),(_state.get('live') or {}).get('t'),
+                       (_state.get('anchor') or {}).get('t'),now%900>=60)
+            if signature!=previous:
+                _pro=await asyncio.to_thread(read_pro)
+                previous=signature
+        except Exception:
+            LOG.exception('Independent gold panel refresh failed')
+            await asyncio.sleep(10)
+        await asyncio.sleep(2)
+
+@router.get('/pro')
+def pro_status(response:Response):
+    response.headers['Cache-Control']='no-store'
+    return _pro

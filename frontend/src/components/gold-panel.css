@@ -1,0 +1,11 @@
+.au-pro .au-columns{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(310px,1fr);gap:14px;align-items:start}
+.au-pro .au-stack{display:flex;flex-direction:column;gap:14px;min-width:0}
+.au-pro .au-table{overflow:auto;max-height:460px}
+.au-pro table{width:100%;white-space:nowrap;font-size:13px}
+.au-pro td,.au-pro th{padding:10px;text-align:right;border-bottom:1px solid #26364b}
+.au-pro td:first-child,.au-pro th:first-child{text-align:left}
+.au-pro th{position:sticky;top:0;background:#172437}
+.au-pro .au-line{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:13px;padding:10px;border-bottom:1px solid #26364b}
+.au-pro summary{cursor:pointer;margin-top:12px}
+.au-pro .pro-market{grid-area:auto}
+@media(max-width:850px){.au-pro .au-columns{grid-template-columns:minmax(0,1fr)}}
