@@ -111,3 +111,15 @@
 .pro-vote-list span{color:#e4edf8;overflow-wrap:anywhere}
 .pro-vote-list b{white-space:nowrap;font-size:12px}
 @media(max-width:520px){.pro-vote{padding-right:5px}.pro-vote::after{top:auto;bottom:20px;right:12px}}
+
+.best-grid article{position:relative}
+.best-grid .hour-tap{font:inherit;color:inherit;padding:0;text-decoration:none;background:none;border:0}
+.best-grid .hour-tap::after{content:"";position:absolute;inset:0;border-radius:10px}
+.best-grid .hour-tap:hover::after,.best-grid .hour-tap:focus-visible::after{outline:2px solid #59ecf2}
+.hour-signal{margin:auto;background:#101a29;color:#eaf4ff;border:1px solid #395675;border-radius:18px;padding:0;text-align:center;width:min(92vw,410px)}
+.hour-signal::backdrop{background:#030914b8}
+.hour-signal>div{padding:24px 12px}
+.hour-signal h3{font-size:22px;margin:12px 0}
+.hour-signal strong{display:block;font-size:clamp(30px,9vw,46px);font-weight:800}
+.hour-signal p{font-size:14px;margin:14px 0}
+.hour-signal button{min-height:44px;width:100%;background:#193248;border-radius:9px;text-decoration:none}

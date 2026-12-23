@@ -1,6 +1,6 @@
 import MotorArchive,{type AuditStatus} from './MotorArchive'
 import HistoryPanel from './HistoryPanel'
-import {useEffect,useMemo,useState} from 'react'
+import {useEffect,useMemo,useState,useRef} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {Trophy,Activity,ArrowDownRight,ArrowUpRight,Clock3,BarChart3,CheckCircle2} from 'lucide-react'
 import {fetchBtcCandles,fetchLiveFeed,fetchHybridPrediction} from '../api'
@@ -35,7 +35,7 @@ const read=async(delay:number):Promise<Status>=>{
 }
 const directionClass=(s?:Side)=>s==='SUBE'?'pro-up':s==='BAJA'?'pro-down':'pro-neutral'
 function Direction({value}:{value?:Side}){return <span className={directionClass(value)}>{value==='SUBE'?<ArrowUpRight size={16}/>:value==='BAJA'?<ArrowDownRight size={16}/>:null}{value??'—'}</span>}
-function BestHours({now,data,fresh,onOpen}:{now:number;data?:HourlyIndividual;fresh:boolean;onOpen:()=>void}){
+function BestHours({now,data,fresh,onOpen,rows,start,end}:{rows:Row[];start:number;end:number;now:number;data?:HourlyIndividual;fresh:boolean;onOpen:()=>void}){
   const current=hourKey(now)
   const [rawHours,setRawHours]=useState(false)
   const top=useMemo(()=>Array.from({length:24},(_,i)=>{
@@ -44,6 +44,15 @@ function BestHours({now,data,fresh,onOpen}:{now:number;data?:HourlyIndividual;fr
     return best?{...best,hour}:null
   }).filter((r):r is NonNullable<typeof r>=>!!r)
     .sort((a,b)=>b.order-a.order||b.n-a.n||Number(a.hour)-Number(b.hour)).slice(0,5),[data,rawHours])
+  const dialog=useRef<HTMLDialogElement>(null)
+  const [chosen,choose]=useState<string|null>(null)
+  const card=top.find(r=>r.hour===chosen)
+  const signal=fresh&&card?rows.find(row=>row.id===card.id)?.side:undefined
+  const clock=(n:number)=>new Date(n*1000).toLocaleTimeString('en-US',{timeZone:'America/Chicago',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+  useEffect(()=>{
+    if(card) dialog.current?.showModal()
+    else dialog.current?.close()
+  },[card?.hour])
   const distance=(h:string)=>(Number(h)-Number(current)+24)%24||24
   const next=top.filter(r=>r.hour!==current).sort((a,b)=>distance(a.hour)-distance(b.hour))[0]
   return <section className="pro-card best-hours" aria-label="Mejores horarios del día">
@@ -53,12 +62,28 @@ function BestHours({now,data,fresh,onOpen}:{now:number;data?:HourlyIndividual;fr
     <div className="hp-options"><button type="button" aria-pressed={!rawHours} onClick={()=>setRawHours(false)}>Ajustado por muestra</button><button type="button" aria-pressed={rawHours} onClick={()=>setRawHours(true)}>Histórico sin ajuste</button></div>
     <div className="best-grid">{top.map(r=><article key={r.hour} className={r.hour===current?'is-current':''}>
       <div>{r.hour===current?<b>AHORA</b>:next===r?<b>PRÓXIMO</b>:null}</div>
-      <strong>{hourLabel(r.hour)}</strong><span>{selectorNames[r.id]??r.id}</span>
+      <strong><button className="hour-tap" type="button" aria-haspopup="dialog"
+        aria-label={hourLabel(r.hour)+' · Ver señal de '+(selectorNames[r.id]??r.id)}
+        onClick={()=>choose(r.hour)}>{hourLabel(r.hour)}</button></strong><span>{selectorNames[r.id]??r.id}</span>
       <em style={{color:r.precision>=.75?'#53ef9a':r.precision>=.55?'#ffd16e':'#ff788b'}}>{pct(r.precision)}</em>
       <small>{r.hits} {r.hits===1?'acierto':'aciertos'} · {r.n-r.hits} {r.n-r.hits===1?'error':'errores'}</small>
     {!rawHours&&<small>Índice de orden · {pct(r.order)}</small>}
     <small>Confianza por muestra · {sampleConfidence(r.n)}</small>
     </article>)}</div>
+    <dialog className="hour-signal" ref={dialog} aria-label="Señal actual del motor" onClose={()=>choose(null)}
+      onClick={e=>{if(e.target===e.currentTarget) dialog.current?.close()}}>
+      <div aria-live="polite">
+        {card&&<>
+          <small>Horario elegido · {hourLabel(card.hour)}</small>
+          <h3>{selectorNames[card.id]??card.id}</h3>
+          <strong style={{color:signal==='SUBE'?'#53ef9a':signal==='BAJA'?'#ff788b':'#c7d4e4'}}>
+            {signal==='SUBE'?'↑ SUBE':signal==='BAJA'?'↓ BAJA':'Sin señal vigente'}
+          </strong>
+          <p>Intervalo actual · {clock(start)} – {clock(end)} · Chicago</p>
+        </>}
+        <button type="button" onClick={()=>dialog.current?.close()}>Cerrar</button>
+      </div>
+    </dialog>
     {!top.length&&<p>Esperando horarios con cuatro cierres por motor.</p>}
     <footer><small>Ahora {hourLabel(current)} · Mínimo 4 cierres · {rawHours?"Precisión observada":"Orden por límite inferior de Wilson al 95 %. El porcentaje principal muestra aciertos reales."}</small>
       <button type="button" onClick={onOpen}>Ver 24 horas</button></footer>
@@ -280,7 +305,7 @@ function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
       <div className="pro-estimates"><div><small>SUBE</small><strong className="pro-up">{selectedUp===undefined?'—':pct(selectedUp)}</strong></div><div><small>BAJA O IGUAL</small><strong className="pro-down">{selectedUp===undefined?'—':pct(1-selectedUp)}</strong></div><span>Puntajes del modelo, no garantía</span></div>
       <div className="pro-clock"><small><Clock3 size={14}/> CIERRE DEL INTERVALO</small><strong>{countdown(Math.ceil(end-now))}</strong></div>
     </section>
-    <BestHours now={now} data={d?.paired_audit?.hourly_individual} fresh={fresh} onOpen={()=>{
+    <BestHours rows={rows} start={start} end={end} now={now} data={d?.paired_audit?.hourly_individual} fresh={fresh} onOpen={()=>{
       setEngineView('hours')
       requestAnimationFrame(()=>document.getElementById('pro-hours')?.scrollIntoView({block:'start'}))
     }}/>
