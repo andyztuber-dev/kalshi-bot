@@ -1,3 +1,4 @@
+import {observeSpot} from './coinbaseQuote'
 import { useEffect, useRef } from 'react'
 import { createChart, CrosshairMode, type IChartApi, type ISeriesApi, type IPriceLine, type SeriesMarker, type Time } from 'lightweight-charts'
 import type { BtcCandle } from '../types'
@@ -13,8 +14,8 @@ const PATTERN_COLORS: Record<string, string> = {
   'Bearish Engulfing': '#f05263',
 }
 
-export function BtcCandlestickChart({ candles, showPatterns = true, viewKey, targetPrice, targetLabel = 'Target' }: {
-  candles: BtcCandle[]; showPatterns?: boolean; viewKey?: string; targetPrice?: number | null; targetLabel?: string
+export function BtcCandlestickChart({ liveBtc, candles, showPatterns = true, viewKey, targetPrice, targetLabel = 'Target' }: {
+  liveBtc?:boolean; candles: BtcCandle[]; showPatterns?: boolean; viewKey?: string; targetPrice?: number | null; targetLabel?: string
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
@@ -61,6 +62,20 @@ export function BtcCandlestickChart({ candles, showPatterns = true, viewKey, tar
       chartRef.current = null
     }
   }, [])
+
+  useEffect(()=>{
+    const series=candleSeriesRef.current
+    if(!liveBtc||!series)return
+    series.applyOptions({priceLineVisible:false,lastValueVisible:false})
+    let line:IPriceLine|undefined
+    return observeSpot(price=>{
+      if(price===null){
+        if(line)series.removePriceLine(line)
+        line=undefined
+      }else if(line)line.applyOptions({price})
+      else line=series.createPriceLine({price,color:'#22d3ee',lineWidth:1,lineStyle:0,axisLabelVisible:true,title:'BTC'})
+    })
+  },[liveBtc])
 
   // A deliberate filter change (interval/lookback) should re-fit the view;
   // a background data refresh at the same filter should never touch it.

@@ -1,3 +1,4 @@
+import CoinbaseSpotQuote from './CoinbaseSpotQuote'
 import { HybridRecovery } from './CoinbaseRecovery'
 import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -469,6 +470,7 @@ function LiveForecastPanel({data, isError}: {data?: LiveFeed; isError:boolean}) 
 
 // Keep rapid updates isolated from the large historical chart component tree.
 function StreamingLivePanels({children, advanced}: {children: React.ReactNode, advanced: boolean}) {
+  const [streamAt,setStreamAt]=useState(0)
   const [stream,setStream]=useState<LiveFeed>()
   const [connected,setConnected]=useState(false)
   useEffect(()=>{
@@ -481,7 +483,7 @@ function StreamingLivePanels({children, advanced}: {children: React.ReactNode, a
           const payload=JSON.parse(event.data) as LiveFeed
           if (!Number.isFinite(payload.server_at)) return
           last=performance.now()
-          setStream(payload)
+          setStreamAt(Date.now());setStream(payload)
           setConnected(true)
         } catch { /* invalid frame must not refresh freshness */ }
       }
@@ -503,7 +505,7 @@ function StreamingLivePanels({children, advanced}: {children: React.ReactNode, a
   const failed=!connected&&fallback.isError
   return <>
     {/* Keep the same live connection, chart filters and history queries across views. */}
-    <div hidden={advanced} className={advanced ? undefined : 'btc-terminal-grid'}><main className="btc-terminal-chart">{children}</main><aside className="btc-terminal-side"><section className="btc-spot"><span>BTC / USD · Coinbase</span><strong>{!failed && data?.spot_fresh && Date.now()/1000-(data.spot_trade_at??0)<=12 ? usd(data.spot) : '—'}</strong><small>{connected?'Stream conectado':'REST de respaldo'} · Solo análisis</small></section><KalshiTargetClock data={data} isError={failed}/><CoinbaseHybrid /><MathSignal /></aside></div>
+    <div hidden={advanced} className={advanced ? undefined : 'btc-terminal-grid'}><main className="btc-terminal-chart">{children}</main><aside className="btc-terminal-side"><CoinbaseSpotQuote compact fallbackPrice={!failed&&data?.spot_fresh?data.spot:null} fallbackEventAt={data?.spot_trade_at} fallbackSource={data?.spot_source} serverAt={data?.server_at} responseAt={connected?streamAt:fallback.dataUpdatedAt}/><KalshiTargetClock data={data} isError={failed}/><CoinbaseHybrid /><MathSignal /></aside></div>
     <details hidden={!advanced} className="btc-terminal-details"><summary>Cotizaciones y cierre Kalshi</summary><MarketHeader data={data} isError={failed} transport={connected?'stream':'REST'}/></details>
     <details hidden={!advanced} className="btc-terminal-details"><summary>Contrato Kalshi y fuentes</summary><LiveForecastPanel data={data} isError={failed}/></details>
   </>
@@ -595,7 +597,7 @@ export function BtcMarketView({advanced = false}: {advanced?: boolean}) {
       </div>
 
 
-<div style={{height:'clamp(340px, 52vh, 620px)',width:'100%'}}><BtcCandlestickChart candles={candles ?? []} showPatterns={showPatterns} viewKey={viewKey} targetPrice={marketData?.market?.floor_strike} targetLabel="Objetivo Kalshi" /></div></section>
+<div style={{height:'clamp(340px, 52vh, 620px)',width:'100%'}}><BtcCandlestickChart liveBtc candles={candles ?? []} showPatterns={showPatterns} viewKey={viewKey} targetPrice={marketData?.market?.floor_strike} targetLabel="Objetivo Kalshi" /></div></section>
       </StreamingLivePanels>
       <details hidden={!advanced} className="btc-terminal-details"><summary>Indicadores, historial y validación</summary>
       <ForwardAuditPanel />
@@ -733,13 +735,13 @@ export function BtcMarketView({advanced = false}: {advanced?: boolean}) {
       <div className="shrink-0 grid grid-cols-1 md:grid-cols-2 auto-rows-[300px] overflow-y-auto">
         <div className="border-b border-r border-neutral-800 min-h-0">
           <ChartPanel title="BTC/USD Candlestick (Coinbase)">
-            <BtcCandlestickChart candles={candles ?? []} showPatterns={showPatterns} viewKey={viewKey} />
+            <BtcCandlestickChart liveBtc candles={candles ?? []} showPatterns={showPatterns} viewKey={viewKey} />
           </ChartPanel>
         </div>
 
         <div className="border-b border-neutral-800 min-h-0">
           <ChartPanel title="BTC/USD vs. Kalshi Target (Candlestick)">
-            <BtcCandlestickChart
+            <BtcCandlestickChart liveBtc
               candles={candles ?? []}
               showPatterns={showPatterns}
               viewKey={viewKey}

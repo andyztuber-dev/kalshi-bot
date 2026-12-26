@@ -1,6 +1,6 @@
 // Public display-only market data. Never enters any prediction path.
 export type SpotTick={price:number;eventAt:number;receivedAt:number;sequence?:number}
-export const MAX_SPOT_AGE=12
+export const MAX_SPOT_AGE=5
 const FRESH_FUTURE_TOLERANCE=2
 export const coinbaseSocketUrl='wss://ws-feed.exchange.coinbase.com'
 
@@ -26,4 +26,18 @@ export function chooseSpot(direct:SpotTick|null,fallback:SpotTick|null,serverNow
   if(fresh(direct)&&(!fresh(fallback)||direct.eventAt>=fallback.eventAt))return {tick:direct,source:'direct' as const}
   if(fresh(fallback))return {tick:fallback,source:'fallback' as const}
   return {tick:null,source:'none' as const}
+}
+
+// Only BTC display components subscribe. Candles and prediction inputs stay immutable.
+const listeners = new Set<(price:number|null)=>void>()
+let displayed:number|null=null
+export function publishSpot(price:number|null){
+  if(displayed===price)return
+  displayed=price
+  listeners.forEach(listener=>listener(price))
+}
+export function observeSpot(listener:(price:number|null)=>void){
+  listeners.add(listener)
+  listener(displayed)
+  return ()=>{listeners.delete(listener)}
 }
