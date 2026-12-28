@@ -1,5 +1,6 @@
 import MotorArchive,{type AuditStatus} from './MotorArchive'
 import HistoryPanel from './HistoryPanel'
+import MicrostructurePanel,{useMicrostructure} from './MicrostructurePanel'
 import {useEffect,useMemo,useState,useRef} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {Trophy,Activity,ArrowDownRight,ArrowUpRight,Clock3,BarChart3,CheckCircle2} from 'lucide-react'
@@ -127,6 +128,7 @@ export default function ProView({timed=false}:{timed?:boolean}){
   return <Forecast key={timed?mode:0} delay={timed?mode:0} choose={choose}/>
 }
 function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
+  const micro=useMicrostructure(!delay)
   const q=useQuery({queryKey:['coinbase-v5',delay],queryFn:()=>read(delay),refetchInterval:delay?3000:5000,retry:1})
   const hybrid=useQuery({enabled:!delay,queryKey:['coinbase-hybrid'],queryFn:()=>fetchHybridPrediction('coinbase'),refetchInterval:5000,retry:1})
   const quote=useQuery({queryKey:['btc-live-fallback'],queryFn:fetchLiveFeed,refetchInterval:1000,retry:false})
@@ -173,6 +175,7 @@ function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
   const trial=d?.trials?.live
   const trials=live&&trial&&trial.start===start&&trial.end===end&&trial.made<=now&&trial.reference===live.reference?trial:null
   const combined=trials&&trials.combined_at!=null&&trials.combined_at>=start&&trials.combined_at<=now?trials.directions:undefined
+  const microLive=!delay&&!micro.isError&&micro.data?.live&&micro.data.live.start===start&&micro.data.live.end===end&&micro.data.live.made<=now?micro.data.live:null
   const originalRows:Row[]=[
     {id:'weighted_hour',label:'Selector 70/20/10 · horario',side:side(weightedSelection?.score),up:validScore(weightedSelection?.score),stats:weightedStats,hint:weightedSelection?'Motor: '+(selectorNames[weightedSelection.model]??weightedSelection.model)+' · Prueba · no vota':'Prueba · no vota'},
     {id:'v6',label:selectorNames.v6,side:side(v6?.score),up:validScore(v6?.score),stats:d?.v6?.stats,hint:v6?.mode==='micro'?'Prueba · flujo validado':'Prueba · atención de precio'},
@@ -202,6 +205,7 @@ function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
     {id:'v7',label:'V7 adaptativo',side:side(v7?.score),up:validScore(v7?.score),stats:v7Stats,
       hint:v7?'Motor: '+v7Name+' · no vota':'Sin señal · no vota'},
     ...originalRows.slice(3),
+    ...(!delay?[{id:'microstructure',label:'V8 · Microestructura',side:side(microLive?.score),up:validScore(microLive?.score),stats:micro.data?.stats,hint:'Experimental · no vota'}]:[]),
     {id:'v6_bal',label:selectorNames.v6_bal,side:side(v6?.v6_bal),up:validScore(v6?.v6_bal),hint:'Prueba independiente · no vota'},
     {id:'transformer_bal',label:selectorNames.transformer_bal,side:side(v6?.transformer_bal),up:validScore(v6?.transformer_bal),hint:'Prueba independiente · no vota'},
     {id:'regime_candidate',label:selectorNames.regime_candidate,side:side(v6?.regime_score),up:validScore(v6?.regime_score)},
@@ -357,6 +361,7 @@ function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
         <p className="pro-market-note">El objetivo Kalshi es informativo; no influye en los motores. Kalshi liquida con el índice BRTI.</p>
       </section>
     <div className="pro-bottom">
+      {!delay&&<MicrostructurePanel data={micro.data} now={now} error={micro.isError}/>}
       <Comparison v7={d?.v7} mismatch={d?.paired_audit?.mismatches} common={d?.historical_hour?.common}/>
       <HistoryPanel delay={delay}/>
       <MotorArchive delay={delay} now={now} audit={d}/>

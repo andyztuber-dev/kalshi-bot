@@ -125,3 +125,20 @@ def delayed_report(minutes:int,report:str,response:Response,start:int=None,end:i
         raise HTTPException(400,detail="Fecha no disponible")
     except (OSError,Error):
         raise HTTPException(503,detail="Preparando el panel")
+
+
+@router.get("/microstructure")
+def microstructure_report(response: Response):
+    """Read-only independent challenger; never feed it into existing selectors."""
+    from contextlib import closing
+    from sqlite3 import Error
+    from . import history_panel, microstructure
+    response.headers["Cache-Control"]="no-store"
+    now=time.time()
+    try:
+        with closing(history_panel.reader(ROOT/"journal.sqlite3")) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='microstructure_calls'").fetchone():
+                return {"status":"starting","simulation":True,"server_at":now}
+            return microstructure.report(db,now)
+    except (OSError,Error):
+        return {"status":"unavailable","simulation":True,"server_at":now}

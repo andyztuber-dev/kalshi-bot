@@ -42,6 +42,12 @@ class Experiment:
         self.sequence_input = None
         self.books = deque(maxlen=80)
         self.v6 = None
+        self.microstructure = None
+        try:
+            from . import microstructure
+            self.microstructure = microstructure.Experiment(db)
+        except Exception:
+            log.exception("Isolated microstructure challenger unavailable")
         hour_selector.init(db)
         weighted_hour.init(db)
         historical_hour.init(db)
@@ -495,7 +501,8 @@ class Experiment:
             ("depth",self.train_depth,1800),("adaptive",self.adapt,5),("sequence",self.train_sequence,90),("status",self.publish,3),("hour_selector",lambda:self.select(hour_selector),3),("weighted_hour",lambda:self.select(weighted_hour),3),
             ("historical_hour",lambda:self.select(historical_hour),3),
             ] + ([("review",lambda:quality.reconcile(self.db,self.client),300)] if self.quality_ready else [])
-            + ([("v7",lambda:self.select(v7),3)] if self.v7_ready else []) + ([("balanced",self.train_balanced,600),("v6",self.open_v6,3),("v6_collect",self.v6.collect,15),
+            + ([("v7",lambda:self.select(v7),3)] if self.v7_ready else [])
+            + ([("microstructure_train",self.microstructure.train,90),("microstructure_open",self.microstructure.open,3)] if self.microstructure else []) + ([("balanced",self.train_balanced,600),("v6",self.open_v6,3),("v6_collect",self.v6.collect,15),
             ("v6_results",self.v6.settle,20),("v6_train",self.v6.train,120)] if self.v6 else [])))
 
 

@@ -56,7 +56,7 @@ def freeze(root, now):
     return max(2,midnight(today+DAY)-now)
 
 
-def windows(db,start,end,now,selectors=False):
+def windows(db,start,end,now,selectors=False,include_reference=False):
     slots = {t:{} for t in range(start,end,STEP)}
     fixes=quality.verified(db,start,end,now)
     def put(r,ref,scores,made,key=None):
@@ -69,6 +69,8 @@ def windows(db,start,end,now,selectors=False):
         for model,p in scores.items():
             if paired_audit.valid(p):
                 slots[t][key or model] = dict(model=model,signal=int(p>=.5),actual=actual)
+                if include_reference:
+                    slots[t][key or model].update(reference=ref, probability=float(p), made=made)
 
     for r in db.execute("""SELECT c.t,c.made,c.data,c.base,c.final,c.checked,
             a.data ad,a.made am,b.score blend,b.made bm,p.made pm,p.xgb,p.pressure,
