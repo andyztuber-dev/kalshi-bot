@@ -11,7 +11,7 @@ from collections import deque
 from sqlalchemy import create_engine
 
 from backend.btcmarket import coinbase_windows as windows
-from . import ROOT, STEP, BOOK_TARGET
+from . import ROOT, STEP, BOOK_TARGET, display_cache
 from . import coinbase, depth, journal, models, parallel, recovery, adaptive, sequence, v6, paired_audit, hour_selector, weighted_hour, historical_hour, v7
 from .models import DAY
 from . import quality
@@ -133,9 +133,12 @@ class Experiment:
             await asyncio.sleep(max(.25,wait))
 
     async def publish(self):
-        temp = ROOT/"status.tmp"
-        temp.write_text(json.dumps(self.snapshot(),allow_nan=False))
-        temp.replace(ROOT/"status.json")
+        display_cache.publish(ROOT,self.snapshot())
+        if time.monotonic()>=getattr(self,"next_space_check",0):
+            self.next_space_check=time.monotonic()+300
+            space=display_cache.usage(ROOT)
+            if space["alert"]:
+                log.warning("Storage alert: %.2f%% occupied, %d bytes available",space["percent"],space["free"])
         return .75 if time.time()%STEP<10 else 3
 
     async def train(self):

@@ -1,3 +1,4 @@
+import {useQuery} from '@tanstack/react-query'
 import { useState, lazy, Suspense } from 'react'
 import { BtcMarketView } from './components/BtcMarketView'
 
@@ -11,6 +12,11 @@ function App() {
     const tab = new URLSearchParams(location.search).get('asset')
     return tab === 'timing' ? 'TIMING' : tab === 'oro' || tab === 'gold' ? 'ORO' : (tab === 'v5' || tab === 'pro') ? 'PRO' : tab === 'advanced' ? 'advanced' : 'BTC'
   })
+  const disk=useQuery({queryKey:['storage'],refetchInterval:60000,queryFn:async()=>{
+    const response=await fetch('/api/v5/storage',{cache:'no-store',signal:AbortSignal.timeout(8000)})
+    if(!response.ok)throw Error()
+    return response.json() as Promise<{alert:boolean|null;percent:number;free:number}>
+  }})
   const advanced = asset === 'advanced'
   const bitcoin = asset === 'BTC' || advanced
   function selectTab(tab: View) {
@@ -22,6 +28,9 @@ function App() {
   }
   return (
     <div style={{display:'flex',flexDirection:'column',height:'100dvh',minWidth:0,background:'#0b111b',color:'#e7edf6'}}>
+      {disk.data?.alert&&<div role="alert" style={{background:'#442412',color:'#ffdfad',padding:'9px 16px',fontSize:14}}>
+        Almacenamiento al {disk.data.percent} % · {(disk.data.free/1e6).toFixed(1)} MB disponibles. Amplía el disco de Railway para proteger el historial.
+      </div>}
       <header style={{display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:8,padding:'12px 16px',borderBottom:'1px solid #263344',flexShrink:0}}>
         <div className="flex flex-wrap gap-2 max-[480px]:gap-1 max-[480px]:text-xs">
           {(['BTC','ORO','TIMING','PRO'] as const).map(a=><button key={a} aria-pressed={asset===a} onClick={()=>selectTab(a)}

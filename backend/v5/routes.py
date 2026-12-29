@@ -7,7 +7,7 @@ import sys
 import time
 
 from fastapi import APIRouter, Response
-from . import ROOT
+from . import ROOT, display_cache
 
 router = APIRouter(prefix="/api/v5",tags=["Coinbase research"])
 _task = None
@@ -57,7 +57,7 @@ def status(response: Response):
     response.headers["Cache-Control"] = "no-store"
     now = time.time()
     try:
-        current = json.loads((ROOT/"status.json").read_text())
+        current = display_cache.read(ROOT)
     except (OSError,ValueError):
         return {"status":"starting","server_at":now,"simulation":True}
     fresh = 0<=now-current["updated"]<=20
@@ -110,7 +110,7 @@ def delayed_report(minutes:int,report:str,response:Response,start:int=None,end:i
     try:
         with closing(history_panel.reader(ROOT/"journal.sqlite3")) as db:
             if report=="status":
-                snapshot=json.loads((ROOT/"status.json").read_text())
+                snapshot=display_cache.read(ROOT)
                 result=delayed.status(db,minutes,now,snapshot["updated"])
                 for key in ("book_count","book_target","depth","balanced_fit","balanced_error"):
                     if key in snapshot:
@@ -142,3 +142,12 @@ def microstructure_report(response: Response):
             return microstructure.report(db,now)
     except (OSError,Error):
         return {"status":"unavailable","simulation":True,"server_at":now}
+
+
+@router.get("/storage")
+def storage(response:Response):
+    response.headers["Cache-Control"]="no-store"
+    try:
+        return display_cache.usage(ROOT)
+    except OSError:
+        return {"alert":None}
