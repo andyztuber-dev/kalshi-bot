@@ -1,3 +1,4 @@
+import GoldReports from './GoldReports'
 import {useState,useMemo,useEffect,useRef} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {Activity,Trophy,Clock3} from 'lucide-react'
@@ -69,7 +70,7 @@ type Entry={t:number;ref:number;final:number|null;made:number;scores:Record<stri
 type Report=HourlyIndividual & {rows:Entry[]}
 const cash=(x?:number|null)=>x==null?'—':'$'+x.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:3})
 const time=(t:number)=>new Date(t*1000).toLocaleTimeString('es-US',{hour:'2-digit',minute:'2-digit',timeZone:'America/Chicago'})
-const unavailable:Record<string,string>={depth:'Requiere libro de órdenes',flow:'Requiere operaciones ejecutadas',pressure:'Requiere volumen negociado',five:'Requiere DeepLOB',mix:'Requiere 365 días de oro'}
+const unavailable:Record<string,string>={v8:'Requiere 240 muestras con diferencial y 16 minutos consecutivos',depth:'Requiere libro de órdenes',flow:'Requiere operaciones ejecutadas',pressure:'Requiere volumen negociado',five:'Requiere DeepLOB',mix:'Requiere 365 días de oro'}
 const voters=['v6','v5','transformer','hybrid','adaptive','hybrid_adaptive','blend','tcn','lstm','xgb','pressure','depth']
 const selectors=['weighted_hour','hour_selector','historical_hour','v7']
 const direction=(x?:number):Side|undefined=>x==null?undefined:x>=.5?'SUBE':'BAJA'
@@ -106,13 +107,14 @@ export default function GoldPanel({d,now,status,fresh,remaining}:{d:Data;now:num
  const current=live&&!isError&&data?.rows?.[0]?.t===start?data.rows[0]:null
  const scores:Record<string,number>=live?{...current?.scores,hybrid:live.hybrid,empirical:live.empirical}:{}
  const models=data?.models??{}
+ const engineData=useMemo(()=>data?{timezone:data.timezone,models:Object.fromEntries(Object.entries(data.models??{}).filter(([id])=>!selectors.includes(id)))}:undefined,[data])
  const rows=Object.keys(selectorNames).map(id=>({id,side:direction(scores[id])}))
  const active=rows.filter(r=>voters.includes(r.id))
  const selected=scores[focus]
  const history=(data?.rows??[]).filter(r=>r.t<start&&r.scores[focus]!=null)
  const tabs=useRef<HTMLElement>(null)
  const signal=(id:string)=><b className={color(scores[id])}>{direction(scores[id])??'—'}</b>
- const note=(id:string)=>current?.choices[id]?selectorNames[current.choices[id]]:scores[id]!=null?'':unavailable[id]??(selectors.includes(id)?'Mínimo 4 cierres en esta hora':'Sin señal vigente')
+ const note=(id:string)=>current?.choices[id]?selectorNames[current.choices[id]]:scores[id]!=null?'':unavailable[id]??(selectors.includes(id)?'Mínimo 4 cierres en esta hora':!live?'Esperando apertura válida':'Sin señal · requiere serie continua y entrenamiento')
  return <div className="pro-wrap au-pro">
  <div className="pro-heading"><div><span className="pro-eyebrow"><Activity size={14}/> SWISSQUOTE · XAU/USD</span><h1>Panel Pro · Oro</h1></div><span>{status} · {cash(d.quote?.price)}</span></div>
  {(!data?.models||isError)&&<p role="status">{isError?'Reconectando con el historial de oro…':'Cargando motores de oro…'}</p>}
@@ -126,15 +128,16 @@ export default function GoldPanel({d,now,status,fresh,remaining}:{d:Data;now:num
  <div className="pro-main-signal"><span className={color(selected)}>{direction(selected)??'EN ESPERA'}</span><small>Referencia {cash(live?.ref)} · {note(focus)}</small></div>
  <div className="pro-estimates"><div><small>SUBE</small><strong className="pro-up">{selected==null?'—':pct(selected)}</strong></div><div><small>BAJA O IGUAL</small><strong className="pro-down">{selected==null?'—':pct(1-selected)}</strong></div></div>
  <div className="pro-clock"><small><Clock3 size={14}/> CIERRE DEL INTERVALO</small><strong>{remaining}</strong></div></section>
- <BestHours now={now} rows={rows} data={data} fresh={fresh&&!isError} start={start} end={end} onOpen={()=>{toggle(true);tabs.current?.scrollIntoView()}}/>
+ <BestHours now={now} rows={rows} data={engineData} fresh={fresh&&!isError} start={start} end={end} onOpen={()=>{toggle(true);tabs.current?.scrollIntoView()}}/>
  <div className="au-columns"><div className="au-stack"><Chart bars={d.bars??[]} refPrice={live?.ref}/>
  <section ref={tabs} className="pro-card pro-engines" style={{maxHeight:820,overflowY:'auto'}}><div className="pro-card-head"><h2>{hours?'Rendimiento por horario':'Motores de predicción'}</h2></div>
  <div className="pro-day-tabs"><button aria-pressed={hours} onClick={()=>toggle(true)}>24 horas</button><button aria-pressed={!hours} onClick={()=>toggle(false)}>Motores en vivo</button></div>
- {hours?<GoldDay data={data} now={now} fresh={fresh&&!isError}/>:<><div className="pro-engine-labels"><span>Motor</span><span>Dirección</span><span>Acierto registrado</span></div>
+ {hours?<GoldDay data={engineData} now={now} fresh={fresh&&!isError}/>:<><div className="pro-engine-labels"><span>Motor</span><span>Dirección</span><span>Acierto registrado</span></div>
  {rows.map(({id})=>{const m=models[id];return <button className="pro-engine" key={id} aria-pressed={id===focus} onClick={()=>{pick(id);tabs.current?.closest('.pro-shell')?.scrollTo({top:0})}}><span><b>{selectorNames[id]}</b><small>{note(id)}</small></span>{signal(id)}<span className="pro-result">{m?.n?pct(m.hits/m.n):'—'}<small>{m?.n?m.hits+'/'+m.n+' · '+(m.n-m.hits)+' errores':'Sin cierres'}</small></span></button>})}</>}</section></div>
  <section className="pro-card pro-market"><div className="pro-target-section"><h2>PRECIO MEDIO · XAU/USD</h2><strong className="pro-strike">{cash(d.quote?.price)}</strong><small>Bid {cash(d.quote?.bid)} · Ask {cash(d.quote?.ask)}</small><small>Referencia fija · {cash(live?.ref)}</small></div>
  {selectors.map(id=><div key={id} className="pro-fixed-section"><h2>{selectorNames[id]}</h2><span>{note(id)}</span><strong>{signal(id)}</strong><small>{id==='weighted_hour'?'70 % hora · 20 % últimos 20 · 10 % últimos 4':''}</small><small>Aciertos propios · {models[id]?.n?models[id].hits+'/'+models[id].n:'Sin cierres'}</small></div>)}
  <p>Solo oro · Modelos experimentales adaptados a precios XAU/USD. Puntajes sin calibrar. Swissquote no aporta volumen negociado, operaciones ni libro de órdenes.</p></section></div>
+ <GoldReports bars={d.bars} report={data} start={start} now={now}/>
  <section className="pro-card"><h2>Historial · {selectorNames[focus]}</h2><div className="pro-history">{history.filter(r=>r.final!=null).slice(0,24).map(r=><span key={r.t} title={time(r.t)} className={(r.scores[focus]>=.5)===(r.final!>r.ref)?'hit':'miss'}/>)}</div>
  {history.length===0&&<p>Sin intervalos anteriores para este motor en las últimas 192 señales de oro.</p>}
  <details><summary>Ver intervalos · Chicago</summary>{history.map(r=><div className="au-line" key={r.t}><span>{new Date(r.t*1000).toLocaleDateString('es-US',{timeZone:'America/Chicago'})} · {time(r.t)}</span><span>{direction(r.scores[focus])}</span><span>{cash(r.ref)} → {cash(r.final)}</span><b>{r.final==null?now<r.t+960?'Pendiente':'Sin cierre':(r.scores[focus]>=.5)===(r.final>r.ref)?'Acierto':'Fallo'}</b></div>)}</details></section>

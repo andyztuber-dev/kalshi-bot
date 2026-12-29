@@ -9,3 +9,11 @@
 .au-pro summary{cursor:pointer;margin-top:12px}
 .au-pro .pro-market{grid-area:auto}
 @media(max-width:850px){.au-pro .au-columns{grid-template-columns:minmax(0,1fr)}}
+.au-pro .au-duo{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:14px;margin-top:10px;min-width:0}
+.au-pro .au-tools{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:14px 0;color:#bbcde1;font-size:13px}
+.au-pro .au-tools :is(button,select){max-width:100%;background:#14293c;padding:9px 12px;border:1px solid #34546d;color:#e3efff;border-radius:7px}
+.au-pro .au-tools button[aria-pressed=true],.au-pro .au-tools button:hover{background:#12434d;color:#66fff0;border-color:#38dad2}
+.au-pro .au-tools button:disabled{opacity:.45}
+.au-pro .au-line+h2{margin-top:18px}
+.au-pro .au-table{max-width:100%}
+.au-pro{grid-template-columns:minmax(0,1fr)}

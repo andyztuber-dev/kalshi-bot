@@ -81,6 +81,7 @@ def connect(path):
         hybrid REAL NOT NULL CHECK(hybrid BETWEEN 0 AND 1),
         empirical REAL NOT NULL CHECK(empirical BETWEEN 0 AND 1), bin TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS bars(t INTEGER PRIMARY KEY,o REAL,h REAL,l REAL,c REAL,stamp REAL);
+      CREATE TABLE IF NOT EXISTS gold_spreads(t INTEGER PRIMARY KEY,bps REAL NOT NULL);
       CREATE TABLE IF NOT EXISTS ticks(t INTEGER PRIMARY KEY,price REAL);
     """)
     return db
@@ -98,6 +99,10 @@ def record(db,q,now,clock=time.time):
             h=max(h,excluded.h),l=min(l,excluded.l),c=excluded.c,stamp=excluded.stamp
             WHERE excluded.stamp>=stamp""",(int(ts//60)*60,*([q["price"]]*4),ts))
         db.execute("DELETE FROM bars WHERE t<?",(now-2*86400,))
+        if q.get('ask') and q.get('bid'):
+            db.execute("INSERT OR REPLACE INTO gold_spreads VALUES(?,?)",
+                       (int(ts//60)*60,10000*(q['ask']-q['bid'])/q['price']))
+            db.execute("DELETE FROM gold_spreads WHERE t<?",(now-2*86400,))
         if not t<=ts<=now<t+60:
             return
         ins=db.execute("INSERT OR IGNORE INTO refs VALUES(?,?,?,?)",(t,q["price"],ts,now))
@@ -243,4 +248,9 @@ async def monitor_pro():
 @router.get('/pro')
 def pro_status(response:Response):
     response.headers['Cache-Control']='no-store'
-    return _pro
+    return {k:v for k,v in _pro.items() if k!='archive'}
+
+@router.get('/archive')
+def gold_archive(response:Response):
+    response.headers['Cache-Control']='no-store'
+    return _pro.get('archive',[])

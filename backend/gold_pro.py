@@ -80,6 +80,7 @@ def fit_prices(db,t):
     return {}
 
 def refresh(db):
+    db.execute('CREATE TABLE IF NOT EXISTS gold_v8_inputs(t INTEGER PRIMARY KEY,x TEXT NOT NULL)')
     rows=history(db)
     if rows:
         t=rows[0]['t']
@@ -90,6 +91,12 @@ def refresh(db):
                 LOG.exception('Gold fitting unavailable')
                 fit={}
             scores,choices=select(rows,fit)
+            try:
+                score=challenger(db,t)
+                if score is not None:
+                    scores['v8']=score
+            except Exception:
+                LOG.exception('Gold quote challenger unavailable')
             made=time.time()
             if t<=made<t+60:
                 with db:
@@ -107,4 +114,46 @@ def refresh(db):
             for s in (m,h):
                 s['n']+=1
                 s['hits']+=int((p>=.5)==(r['final']>r['ref']))
-    return dict(models=models,timezone='America/Chicago',rows=rows[:192])
+    return dict(models=models,timezone='America/Chicago',rows=rows[:192],archive=rows,v8Samples=len(training(db,int(time.time()//900)*900)))
+
+
+def quote_features(db,t):
+    """Only completed XAU minutes and spreads before the forecast boundary."""
+    bars=db.execute('SELECT t,c FROM bars WHERE t>=? AND t<? ORDER BY t',(t-16*60,t)).fetchall()
+    spreads=db.execute('SELECT t,bps FROM gold_spreads WHERE t>=? AND t<? ORDER BY t',(t-16*60,t)).fetchall()
+    if len(bars)!=16 or len(spreads)!=16:
+        return None
+    prices=[r[1] for r in bars]
+    moves=[math.log(b/a)*10000 for a,b in zip(prices,prices[1:])]
+    width=[r[1] for r in spreads]
+    return [sum(moves[-n:]) for n in (1,3,5,15)]+[
+        math.sqrt(sum(v*v for v in moves)/15),width[-1],sum(width)/16,
+        sum(1 if v>0 else -1 if v<0 else 0 for v in moves)/15]
+
+
+def challenger(db,t):
+    """Independent gold challenger. Never included in the selector weights."""
+    db.execute('CREATE TABLE IF NOT EXISTS gold_v8_inputs(t INTEGER PRIMARY KEY,x TEXT NOT NULL)')
+    x=quote_features(db,t)
+    if x is None:
+        return None
+    with db:
+        db.execute('INSERT OR IGNORE INTO gold_v8_inputs VALUES(?,?)',(t,json.dumps(x)))
+    samples=training(db,t)
+    if len(samples)<240:
+        return None
+    # Distance weighted analogue forecast, with per-feature historical scales.
+    vectors=[(json.loads(r[0]),r[1]) for r in samples]
+    scale=[]
+    for i in range(len(x)):
+        mean=sum(v[i] for v,_ in vectors)/len(vectors)
+        scale.append(max(.01,math.sqrt(sum((v[i]-mean)**2 for v,_ in vectors)/len(vectors))))
+    nearest=sorted((sum(((a-b)/s)**2 for a,b,s in zip(x,v,scale)),y) for v,y in vectors)[:40]
+    weights=[(1/(1+d),y) for d,y in nearest]
+    return (1+sum(w*y for w,y in weights))/(2+sum(w for w,_ in weights))
+
+
+def training(db,t):
+    return db.execute("""SELECT v.x,b.price>a.price FROM gold_v8_inputs v
+        JOIN refs a ON a.t=v.t JOIN refs b ON b.t=v.t+900
+        WHERE b.t<=? ORDER BY v.t DESC LIMIT 4096""",(t,)).fetchall()
