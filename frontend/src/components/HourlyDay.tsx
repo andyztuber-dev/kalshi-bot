@@ -2,7 +2,7 @@ import {useMemo,useState} from 'react'
 import {sampleConfidence,hourKey,hourlyRanking,type HourlyIndividual} from './hourlyPerformance'
 import './hourly-day.css'
 
-import {motorNames as names} from './hourlyPerformance'
+import {labels as names} from './ProResearch'
 export default function HourlyDay({now,data,fresh}:{now:number;data?:HourlyIndividual;fresh:boolean}){
   const current=hourKey(now)
   const [open,setOpen]=useState<string|null>(null)

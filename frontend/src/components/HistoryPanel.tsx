@@ -1,3 +1,4 @@
+import {labels} from './ProResearch'
 import {useEffect,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {hourLabel,motorNames} from './hourlyPerformance'
@@ -14,7 +15,7 @@ const clock=new Intl.DateTimeFormat('es-ES',{timeZone:zone,hour:'2-digit',minute
 const dateLabel=new Intl.DateTimeFormat('es-ES',{timeZone:zone,day:'2-digit',month:'short',year:'numeric'})
 const dateText=(s:string)=>dateLabel.format(new Date(s+'T12:00:00Z'))
 const time=(t:number)=>clock.format(t*1000)
-const name=(id:string)=>motorNames[id]??id
+const name=(id:string)=>labels[id]??id
 const pct=(a:number,b:number)=>b?(100*a/b).toLocaleString('es-ES',{maximumFractionDigits:1})+' %':'—'
 const hours=Array.from({length:24},(_,i)=>String(i).padStart(2,'0'))
 const direction=(v?:number|null)=>v==null?'—':v?<b className="pro-up">↑ SUBE</b>:<b className="pro-down">↓ BAJA</b>
@@ -45,9 +46,9 @@ function dateLabelISO(t:number){
   const parts=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(t*1000)
   return ['year','month','day'].map(k=>parts.find(p=>p.type===k)?.value).join('-')
 }
-function Recent({slots,now,delay}:{delay:number;slots:Slot[];now:number}){
+function Recent({slots,now,delay,research}:{research?:string;delay:number;slots:Slot[];now:number}){
   const [selector,setSelector]=useState('weighted')
-  const [motor,setMotor]=useState('')
+  const [motor,setMotor]=useState(research&&research!=='next'?'v9':'')
   const key=motor||selector
   const tally=(rows:Slot[])=>{
     const closed=rows.map(r=>r.signals[key]).filter(s=>s?.actual!=null)
@@ -57,7 +58,7 @@ function Recent({slots,now,delay}:{delay:number;slots:Slot[];now:number}){
   return <section className="pro-card hp hp-recent">
     <header><div><h2>Cierres de 15 minutos</h2><small>{dateLabel.format(now*1000)} · BTC/USD Coinbase · Chicago</small></div>
       <select aria-label="Ver un motor individual" value={motor} onChange={e=>setMotor(e.target.value)}><option value="">Motor del selector</option>
-        {Object.entries(motorNames).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></header>
+        {Object.entries(delay&&research?labels:motorNames).filter(([k])=>k!=='v8'||research==='next').map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></header>
     <div className="hp-options">{Object.entries(selectors).map(([id,label])=><button key={id} aria-pressed={!motor&&selector===id} onClick={()=>{setMotor('');setSelector(id)}}>{label}</button>)}</div>
     <div className="hp-boxes">{[0,4].map(i=><div key={i}><small>{i?'HORA ACTUAL':'HORA ANTERIOR'} · {time(slots[i].t)} – {time(slots[i].t+3600)}</small>{tally(slots.slice(i,i+4))}</div>)}</div>
     <div className="hp-scroll"><table><thead><tr><th>Intervalo</th><th>Motor</th><th>Predicción</th><th>Cierre real</th><th>Resultado</th></tr></thead>
@@ -65,21 +66,21 @@ function Recent({slots,now,delay}:{delay:number;slots:Slot[];now:number}){
       const s=signals[key],active=t<=now&&now<t+900
       return <tr key={t} className={active?'hp-active':''}><th>{time(t)} – {time(t+900)}{dateLabel.format(t*1000)!==dateLabel.format(now*1000)&&<small>{dateLabel.format(t*1000)}</small>}</th>
         <td>{s?name(s.model):'—'}</td><td>{direction(s?.signal)}</td><td>{direction(s?.actual)}</td>
-        <td>{t>now?'Próxima':!s?now<t+(delay?delay*60+45:60)?'Esperando':'Sin señal':active?'En curso':s.actual==null?'Sin cierre':s.actual===s.signal?<b className="pro-up">✓ Acierto</b>:<b className="pro-down">× Error</b>}</td></tr>
+        <td>{t>now?'Próxima':!s?now<t+(delay?delay*60+(research==='next'?3:45):60)?'Esperando':'Sin señal':active?'En curso':s.actual==null?'Sin cierre':s.actual===s.signal?<b className="pro-up">✓ Acierto</b>:<b className="pro-down">× Error</b>}</td></tr>
     })}</tbody></table></div>
     <footer><b>Total de las dos horas · {motor?name(motor):selectors[selector as keyof typeof selectors]}</b>{tally(slots)}</footer>
   </section>
 }
-export default function HistoryPanel({delay=0}:{delay?:number}){
+export default function HistoryPanel({delay=0,research}:{research?:string;delay?:number}){
   const [day,setDay]=useState('')
   const [compare,setCompare]=useState('')
   const [top,setTop]=useState(true)
   const [previous,setPrevious]=useState<Report|undefined>(undefined)
-  const q=useQuery({queryKey:['history-panel',delay,day,compare],queryFn:async():Promise<Report>=>{
+  const q=useQuery({queryKey:['history-panel',research,delay,day,compare],queryFn:async():Promise<Report>=>{
     const params=new URLSearchParams()
     if(day)params.set('day',day)
     if(compare)params.set('compare',compare)
-    const r=await fetch((delay?'/api/v5/delay/'+delay:'/api/v5')+'/history-panel?'+params,{cache:'no-store',signal:AbortSignal.timeout(10000)})
+    const r=await fetch((research?'/api/lab/pro-view/'+research:delay?'/api/v5/delay/'+delay:'/api/v5')+'/history-panel?'+params,{cache:'no-store',signal:AbortSignal.timeout(10000)})
     if(!r.ok)throw Error('Archivo no disponible')
     return r.json()
   },refetchInterval:10000,retry:1})
@@ -104,6 +105,6 @@ export default function HistoryPanel({delay=0}:{delay?:number}){
           {data.days.filter(x=>x<selected.day).map(x=><option key={x} value={x}>{dateText(x)}</option>)}</select>{other?.reconstructed&&<small>Reconstruida</small>}</label></div>
         <Daily day={selected} other={other} top={top} now={data.now}/></>:!q.isError&&<p>Preparando historial…</p>}
     </section>
-    {recent&&<Recent delay={delay} slots={recent.slots} now={recent.now}/>}
+    {recent&&<Recent research={research} delay={delay} slots={recent.slots} now={recent.now}/>}
   </>
 }

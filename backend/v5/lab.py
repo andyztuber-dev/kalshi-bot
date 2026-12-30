@@ -224,3 +224,5 @@ def status(response:Response):
 # Independent BTC observer; no changes to V9 scoring or storage.
 from .next_cycle import router as next_cycle_router
 router.include_router(next_cycle_router)
+from .pro_views import router as pro_views_router
+router.include_router(pro_views_router)

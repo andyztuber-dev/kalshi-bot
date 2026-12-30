@@ -2,7 +2,7 @@ import {useMemo} from 'react'
 import {hourKey,hourLabel,hourlyRanking,hourlyLeaders,type HourlyIndividual} from './hourlyPerformance'
 import './hourly-performance.css'
 
-import {motorNames as names} from './hourlyPerformance'
+import {labels as names} from './ProResearch'
 const pct=(p:number)=>(p*100).toFixed(1)+' %'
 export default function HourlyPerformance({now,data,fresh}:{now:number;data?:HourlyIndividual;fresh:boolean}){
   const hour=hourKey(now)

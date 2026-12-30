@@ -1,3 +1,4 @@
+import ProView from './ProView'
 import {useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {motorNames,hourLabel,hourKey,hourlyRanking,type HourlyIndividual} from './hourlyPerformance'
@@ -19,6 +20,9 @@ const load=async():Promise<Report>=>{
  return r.json()
 }
 export default function NextCycle(){
+ return <ProView research="next"><details id="research-more" style={{minWidth:0,overflowX:"auto"}} className="pro-card" open><summary>Detalle de ciclos · Pro 2:49</summary><CycleExtras/></details></ProView>
+}
+function CycleExtras(){
  const [hour,pick]=useState('')
  const [selected,select]=useState(0)
  const [filter,change]=useState(-1)

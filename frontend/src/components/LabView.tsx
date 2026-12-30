@@ -1,3 +1,4 @@
+import ProView from './ProView'
 import {useEffect,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {motorNames} from './hourlyPerformance'
@@ -45,6 +46,11 @@ function Sources({feeds,now}:{feeds:Report['external'];now:number}){
 }
 export default function LabView(){
  const [mode,pick]=useState(5)
+ return <ProView research={mode===5?'a':mode===10?'b':'c'} onMode={m=>pick(m==='a'?5:m==='b'?10:13)}>
+   <div id="research-more" style={{minWidth:0,overflowX:"auto"}}><LabExtras mode={mode} pick={pick}/></div>
+ </ProView>
+}
+function LabExtras({mode,pick}:{mode:number;pick:(n:number)=>void}){
  const [tick,set]=useState(Date.now())
  useEffect(()=>{const id=setInterval(()=>set(Date.now()),1000);return()=>clearInterval(id)},[])
  const {data,isError,dataUpdatedAt}=useQuery<Report>({queryKey:['btc-lab'],queryFn:async()=>{
@@ -52,13 +58,13 @@ export default function LabView(){
   if(!res.ok)throw Error()
   return res.json()
  },refetchInterval:5000,retry:1})
- if(!data)return <main className="lab9">{isError?'Reconectando…':'Cargando V9…'}</main>
+ if(!data)return <div className="lab9">{isError?'Reconectando…':'Cargando V9…'}</div>
  const now=data.server+Math.max(0,tick-dataUpdatedAt)/1000
  const start=Math.floor(now/900)*900
  const stale=isError||!data.updated||now-data.updated>35
  const rows=data.rows??[]
  const summary=data.summary?.[mode],base=summary?.pairs.baseline
- return <main className="lab9"><div className="labBody">
+ return <div className="lab9"><div className="labBody">
  <small>BTC/USD · COINBASE · CHICAGO</small>
  <h1>V9 + Externos</h1><p>{clock(start)} – {clock(start+900)} · Referencia de apertura fija · Solo análisis</p>
  {stale&&<p role="alert">Esperando actualización del registro V9. Señales actuales ocultas.</p>}
@@ -84,7 +90,7 @@ export default function LabView(){
  <section><h2>Historial · {label(mode)}</h2><p>Últimos registros desde la activación · Chicago</p>
  <div className="labScroll"><table><thead><tr>{['Día','Inicio','Emitida','Decisión','Filtro','Referencia','Corte','Cierre','Resultado'].map(x=><th key={x}>{x}</th>)}</tr></thead>
  <tbody>{rows.filter(r=>r.m===mode).map(r=><tr key={r.t}><td>{date(r.t)}</td><td>{clock(r.t)}</td><td>{clock(r.made)}</td><td>{direction(r.signal)}</td><td>{r.reason}</td><td>{usd(r.ref)}</td><td>{usd(r.price)}</td><td>{r.final?usd(r.final):'—'}</td><td>{r.signal===null?'Abstención':r.actual===null?'Sin cierre':r.signal===r.actual?'Acierto':'Fallo'}</td></tr>)}</tbody></table></div></section>
- </div></main>
+ </div></div>
 }
 
 type DgState={status:string;updated:number;hits:number;n:number;rows:{end:number;side:string;actual:string|null;price:number|null}[]}

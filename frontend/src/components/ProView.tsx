@@ -1,3 +1,5 @@
+import {useResearch,settings,labels as selectorNames,researchRows,ResearchCards,Pairs,type Mode} from './ProResearch'
+type ResearchProps={research?:Mode;onMode?:(mode:Mode)=>void;children?:React.ReactNode}
 import MotorArchive,{type AuditStatus} from './MotorArchive'
 import HistoryPanel from './HistoryPanel'
 import MicrostructurePanel,{useMicrostructure} from './MicrostructurePanel'
@@ -10,7 +12,7 @@ import CoinbaseSpotQuote from './CoinbaseSpotQuote'
 import './pro.css'
 import HourlyPerformance from './HourlyPerformance'
 import HourlyDay from './HourlyDay'
-import {sampleConfidence,hourKey,hourLabel,hourlyRanking,motorNames as selectorNames,type HourlyIndividual} from './hourlyPerformance'
+import {sampleConfidence,hourKey,hourLabel,hourlyRanking,type HourlyIndividual} from './hourlyPerformance'
 
 type Side='SUBE'|'BAJA'
 type Stats={n:number;hits:number}
@@ -92,9 +94,9 @@ function BestHours({now,data,fresh,onOpen,rows,start,end}:{rows:Row[];start:numb
 }
 
 type Common={n:number;original:number;weighted:number;historical:number}
-function Comparison({common,v7,mismatch}:{common?:Common;v7?:V7;mismatch?:{reference:number;close:number;pending_close?:number}}){
+function Comparison({common,v7,mismatch,groups}:{groups?:Record<"old"|"all"|"trial",Four>;common?:Common;v7?:V7;mismatch?:{reference:number;close:number;pending_close?:number}}){
   const [view,setView]=useState<'all'|'trial'|'old'>('all')
-  const group=view==='old'?common:view==='trial'?v7?.trial30:v7?.common
+  const group=groups?groups[view]:view==='old'?common:view==='trial'?v7?.trial30:v7?.common
   const labels={original:'Original',weighted:'70/20/10',historical:'Histórico',v7:'V7'}
   const keys:(keyof typeof labels)[]=['original','weighted','historical']
   if(view!=='old')keys.push('v7')
@@ -113,21 +115,22 @@ function Comparison({common,v7,mismatch}:{common?:Common;v7?:V7;mismatch?:{refer
         <td className="pro-down">{n?n-hits:'—'}</td><td>{n?pct(hits/n):'—'}</td></tr>
     })}</tbody></table>
     <small>Solo cierres compartidos por los {view==='old'?'tres':'cuatro'}, con la misma referencia.</small>
-    <details style={{marginTop:12,fontSize:13,lineHeight:1.6,color:'#b9cbe4'}}>
+    {!groups&&<details style={{marginTop:12,fontSize:13,lineHeight:1.6,color:'#b9cbe4'}}>
       <summary style={{cursor:'pointer'}}>Control de calidad · V7</summary>
       <p>35 % hora de Chicago · 25 % tendencia y volatilidad · 20 % últimos 20 · 10 % equilibrio SUBE/BAJA · 10 % calidad de probabilidades.</p>
       {mismatch&&<p>Auditoría de motores en 30 días · Diferencias de apertura {mismatch.reference} · Diferencias de cierre originales {mismatch.close} · Por verificar {mismatch.pending_close??"—"}</p>}
       <p>Pruebas paralelas de recalibración · Aciertos sobre cierres nuevos</p>
       {Object.entries(v7?.shadow??{}).map(([k,r])=><p key={k}>{selectorNames[k]??k} · Original {r.raw}/{r.n} · Ajustado {r.adjusted}/{r.n}</p>)}
       {!Object.keys(v7?.shadow??{}).length&&<p>Esperando cierres de prueba.</p>}
-    </details>
+    </details>}
   </section>
 }
-export default function ProView({timed=false}:{timed?:boolean}){
+export default function ProView({timed=false,...props}:ResearchProps&{timed?:boolean}){
   const [mode,choose]=useState(3)
-  return <Forecast key={timed?mode:0} delay={timed?mode:0} choose={choose}/>
+  return <Forecast {...props} key={timed?mode:0} delay={timed?mode:0} choose={choose}/>
 }
-function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
+function Forecast({delay,choose,research,onMode,children}:ResearchProps&{delay:number;choose:(v:number)=>void}){
+  const exp=useResearch(research)
   const micro=useMicrostructure(!delay)
   const q=useQuery({queryKey:['coinbase-v5',delay],queryFn:()=>read(delay),refetchInterval:delay?3000:5000,retry:1})
   const hybrid=useQuery({enabled:!delay,queryKey:['coinbase-hybrid'],queryFn:()=>fetchHybridPrediction('coinbase'),refetchInterval:5000,retry:1})
@@ -135,18 +138,22 @@ function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
   const [interval,setIntervalView]=useState<'1m'|'5m'|'15m'>('15m')
   const candles=useQuery({queryKey:['btc-candles',interval,'1d'],queryFn:()=>fetchBtcCandles(interval,'1d'),refetchInterval:15000,retry:1})
   const [voteGroup,setVoteGroup]=useState<'up'|'down'|'wait'|null>(null)
-  const [focus,setFocus]=useState('weighted_hour')
+  const [focus,setFocus]=useState(research==='next'?'weighted':research?'v9':'weighted_hour')
   const [engineView,setEngineView]=useState<'hours'|'engines'>('hours')
   const [chartTarget,setChartTarget]=useState<'kalshi'|'coinbase'>('kalshi')
   const [tick,setTick]=useState(Date.now())
   useEffect(()=>{const id=window.setInterval(()=>setTick(Date.now()),1000);return()=>window.clearInterval(id)},[])
   const d=q.data
-  const now=d?d.server_at+Math.max(0,tick-q.dataUpdatedAt)/1000:tick/1000
+  const now=research&&exp.data?exp.data.server+Math.max(0,tick-exp.dataUpdatedAt)/1000:d?d.server_at+Math.max(0,tick-q.dataUpdatedAt)/1000:tick/1000
   const start=Math.floor(now/900)*900,end=start+900
-  const time=delay?(n:number)=>new Date(n*1000).toLocaleTimeString('es-US',{timeZone:'America/Chicago',hour:'numeric',minute:'2-digit'}):localTime
-  const due=start+delay*60
+  const time=delay||research?(n:number)=>new Date(n*1000).toLocaleTimeString('es-US',{timeZone:'America/Chicago',hour:'numeric',minute:'2-digit',second:research==='next'?'2-digit':undefined}):localTime
+  const due=start+(research?settings[research].seconds:delay*60)
   const compare=d?.comparison
   const fresh=!!d&&!q.isError&&d.status==='ok'&&now-d.updated<=25
+  const ready=research?!!exp.data&&!exp.isError&&now-exp.data.updated<=25:fresh
+  const point=ready&&exp.data?.live?.t===start&&exp.data.live.made<=now?exp.data.live:null
+  const hourly=research?exp.data?.hourly:d?.paired_audit?.hourly_individual
+  const waitUntil=due+(research==='next'?3:45)
   const live=fresh&&d.live&&d.live.start===start&&d.live.end===end&&d.live.made<=now?d.live:null
   const a=d?.adaptive?.live
   const adaptive=live&&a&&a.start===live.start&&a.end===live.end&&a.reference===live.reference&&a.made<=now?a:null
@@ -195,7 +202,7 @@ function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
   ]
   // Count only the same current-window signals that are displayed below.
   // Dependent ensembles are counted as rows, not independent probabilities.
-  const votingRows=originalRows.filter(r=>r.id!=='hour_selector'&&r.id!=='weighted_hour')
+  const baseVotes=originalRows.filter(r=>r.id!=='hour_selector'&&r.id!=='weighted_hour')
   // Extra rows are for display only. Keep the original electorate unchanged.
   const catalog:Row[]=[
     ...originalRows.slice(0,3),
@@ -215,12 +222,13 @@ function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
     ...['three','four','five'].map(id=>({id,label:selectorNames[id],side:combined?.[id]})),
     ...(!fallback?[{id:'backup',label:selectorNames.backup}]:[])
   ]
-  const rows:Row[]=catalog.map(r=>{
+  const rows:Row[]=research?researchRows(research,exp.data,point):catalog.map(r=>{
     const direction=r.id==='xgb'||r.id==='pressure'?trials?.directions[r.id]??r.side:r.side
     const stats=d?.paired_audit?.hourly_individual?.models?.[r.id]??r.stats
-    const hint=r.hint??(!direction?'Sin señal':votingRows.some(v=>v.id===r.id)?undefined:'Prueba · no vota')
+    const hint=r.hint??(!direction?'Sin señal':baseVotes.some(v=>v.id===r.id)?undefined:'Prueba · no vota')
     return {...r,stats,side:direction,hint,up:delay?(r.up??raw(r.id)):r.up}
   })
+  const votingRows=!research?baseVotes:research==='next'?rows:rows.filter(r=>['v6','transformer','tcn','lstm','cat','v5','xgb','hybrid','flow'].includes(r.id))
   const voteGroups=[
     {id:'up',title:'SUBEN',signal:'↑ SUBE',icon:<ArrowUpRight size={18} aria-hidden="true"/>,motors:votingRows.filter(r=>r.side==='SUBE')},
     {id:'down',title:'BAJAN',signal:'↓ BAJA',icon:<ArrowDownRight size={18} aria-hidden="true"/>,motors:votingRows.filter(r=>r.side==='BAJA')},
@@ -228,7 +236,7 @@ function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
   ] as const
   const opened=voteGroups.find(group=>group.id===voteGroup)
   const selected=rows.find(r=>r.id===focus)??rows[0]
-  const selectedRef=selected.id==='v7'?v7?.reference:selected.id==='historical_hour'?historical?.reference:selected.id==='weighted_hour'?weightedSelection?.reference:selected.id==='hour_selector'?hourSelection?.reference:(selected.id==='v6_bal'||selected.id==='transformer_bal'||selected.id==='v6'||selected.id==='transformer'||selected.id==='regime_candidate')?v6?.reference:selected.id==='hybrid'&&matchH?h?.reference_price:selected.id==='backup'?fallback?.reference:live?.reference
+  const selectedRef=research?point?.ref:selected.id==='v7'?v7?.reference:selected.id==='historical_hour'?historical?.reference:selected.id==='weighted_hour'?weightedSelection?.reference:selected.id==='hour_selector'?hourSelection?.reference:(selected.id==='v6_bal'||selected.id==='transformer_bal'||selected.id==='v6'||selected.id==='transformer'||selected.id==='regime_candidate')?v6?.reference:selected.id==='hybrid'&&matchH?h?.reference_price:selected.id==='backup'?fallback?.reference:live?.reference
   const selectedUp=selected.side&&side(selected.up)===selected.side?selected.up:undefined
   const actualQuote=quote.data
   const qnow=actualQuote?actualQuote.server_at+Math.max(0,tick-quote.dataUpdatedAt)/1000:now
@@ -259,11 +267,11 @@ function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
   const last=bars[bars.length-1]
   const candlePeriod=interval==='1m'?60:interval==='5m'?300:900
   const chartStale=candles.isError||!last||now-last.time>candlePeriod+120
-  const hist=(d?.history??[]).filter(x=>x.end<=now&&x.final!=null&&x.actual&&x.directions.v5).slice(0,20).reverse()
+  const hist=research?(exp.data?.history??[]).filter(x=>x.signals.v5?.actual!=null).map(x=>({start:x.t,actual:x.signals.v5.actual?'SUBE':'BAJA',directions:{v5:x.signals.v5.signal?'SUBE':'BAJA'}})).reverse():(d?.history??[]).filter(x=>x.end<=now&&x.final!=null&&x.actual&&x.directions.v5).slice(0,20).reverse()
   const hits=hist.filter(x=>x.actual===x.directions.v5).length
   const flow=adaptive?.flow
   const buy=flow&&Number.isFinite(flow.imbalance)&&Math.abs(flow.imbalance)<=1?(1+flow.imbalance)/2:undefined
-  return <main className="pro-shell"><div className="pro-wrap">
+  return <main className="pro-shell"><div className="pro-wrap" style={research?{gridTemplateColumns:"minmax(0,1fr)"}:undefined}>
     {!!delay&&<section className="pro-card" style={{display:'grid',gap:12}}>
       <div style={{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap'}}>
         <b>Observación inicial</b>
@@ -283,7 +291,16 @@ function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
         </div>
       </div>
     </section>}
-    <div className="pro-heading"><div><span className="pro-eyebrow"><Activity size={14}/> COINBASE · BTC/USD</span><h1>{delay?'Pro · '+delay+' minutos':'Panel de predicción'}</h1></div><span className={'pro-status '+(fresh?'ready':'')}><i/>{fresh?'Datos actualizados':d?'Reconectando':'Conectando'}</span></div>
+    <div className="pro-heading"><div><span className="pro-eyebrow"><Activity size={14}/> COINBASE · BTC/USD</span><h1>{research?settings[research].name:delay?'Pro · '+delay+' minutos':'Panel de predicción'}</h1></div><span className={'pro-status '+(ready?'ready':'')}><i/>{ready?'Datos actualizados':d?'Reconectando':'Conectando'}</span></div>
+    {research&&<section className="pro-card" style={{display:'grid',gap:10}}>
+      <div className="pro-day-tabs" style={{flexWrap:'wrap'}}>
+        {research!=='next'&&(['a','b','c'] as const).map(k=><button key={k} aria-pressed={research===k} onClick={()=>{setFocus('v9');onMode?.(k)}}>{settings[k].name} · {settings[k].seconds/60} min</button>)}
+        <button onClick={()=>document.getElementById('research-more')?.scrollIntoView()}>{research==='next'?'Detalle de ciclos':'Fuentes externas y laboratorio'}</button>
+      </div>
+      <small>Chicago · {research==='next'?'Análisis desde '+time(start-900)+' · ':''}Referencia {time(start)} · Señal {time(due)} · Cierre {time(end)}</small>
+      <b style={{color:'#74e8ea'}}>{!ready?'Conectando…':point?'BTC al corte '+usd(point.price)+' · Referencia '+usd(point.ref):now<due?'Observando · '+countdown(Math.ceil(due-now))+' para la señal':now<waitUntil?'Confirmando datos…':'Sin registro en este intervalo'}</b>
+      <small>{research==='next'?'Votos de motores y selectores al minuto 2:49':'Votos de los 9 motores del minuto 5 · Solo V9 se evalúa al minuto '+settings[research].seconds/60}</small>
+    </section>}
     <section className="pro-card pro-votes" aria-label="Resumen de señales de todos los motores">
       <div className="pro-votes-title"><h2>Votos de los motores</h2><small>{time(start)} – {time(end)}</small></div>
       <div className="pro-votes-counts">
@@ -305,11 +322,11 @@ function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
     </section>
     <section className="pro-hero pro-card" aria-label="Predicción de 15 minutos">
       <div className="pro-period"><small>INTERVALO DE 15 MIN</small><b>{time(start)} – {time(end)}</b><span>{selected.label}</span></div>
-      <div className="pro-main-signal"><span className={directionClass(selected.side)}>{selected.side??(delay&&fresh&&now>=due+45?'SIN SEÑAL':'EN ESPERA')}</span><small>{selected.side?selectedRef?'Referencia '+usd(selectedRef):'Señal vigente':'Sin señal vigente'}</small></div>
+      <div className="pro-main-signal"><span className={directionClass(selected.side)}>{selected.side??((delay||research)&&ready&&(point||now>=waitUntil)?'SIN SEÑAL':'EN ESPERA')}</span><small>{selected.side?selectedRef?'Referencia '+usd(selectedRef):'Señal vigente':'Sin señal vigente'}</small></div>
       <div className="pro-estimates"><div><small>SUBE</small><strong className="pro-up">{selectedUp===undefined?'—':pct(selectedUp)}</strong></div><div><small>BAJA O IGUAL</small><strong className="pro-down">{selectedUp===undefined?'—':pct(1-selectedUp)}</strong></div><span>Puntajes del modelo, no garantía</span></div>
       <div className="pro-clock"><small><Clock3 size={14}/> CIERRE DEL INTERVALO</small><strong>{countdown(Math.ceil(end-now))}</strong></div>
     </section>
-    <BestHours rows={rows} start={start} end={end} now={now} data={d?.paired_audit?.hourly_individual} fresh={fresh} onOpen={()=>{
+    <BestHours rows={rows} start={start} end={end} now={now} data={hourly} fresh={ready} onOpen={()=>{
       setEngineView('hours')
       requestAnimationFrame(()=>document.getElementById('pro-hours')?.scrollIntoView({block:'start'}))
     }}/>
@@ -319,11 +336,11 @@ function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
         <div className="pro-target-tabs" aria-label="Línea de referencia de la gráfica"><button type="button" aria-pressed={chartTarget==='kalshi'} onClick={()=>setChartTarget('kalshi')}>Objetivo Kalshi</button><button type="button" aria-pressed={chartTarget==='coinbase'} onClick={()=>setChartTarget('coinbase')}>Referencia Coinbase</button></div>
         {chartStale&&<p className="pro-notice" role="status">{bars.length?'Historial de velas atrasado':'Esperando velas de Coinbase'}</p>}
         <div className="pro-chart-body" style={{flex:"0 0 auto"}}><BtcCandlestickChart liveBtc candles={bars} viewKey={interval} showPatterns={false} targetPrice={displayedTarget} targetLabel={displayedLabel}/></div>
-        <div className="pro-chart-footer"><span>Velas y volumen de Coinbase · gráfico UTC</span><span>Última vela ({delay?'Chicago':'local'}): {last?time(last.time):'—'}</span></div>
+        <div className="pro-chart-footer"><span>Velas y volumen de Coinbase · gráfico UTC</span><span>Última vela ({delay||research?'Chicago':'local'}): {last?time(last.time):'—'}</span></div>
       </section>
       <section id="pro-hours" style={{overflowY:"auto",maxHeight:820,flex:"1 0 auto"}} className="pro-card pro-engines"><div className="pro-card-head"><h2>{engineView==='hours'?'Rendimiento por horario':'Motores de predicción'}</h2><small>{engineView==='hours'?'Historial por hora':'Elige uno para ver su señal'}</small></div>
         <div className="pro-day-tabs" aria-label="Vista de resultados"><button type="button" aria-pressed={engineView==='hours'} onClick={()=>setEngineView('hours')}>24 horas</button><button type="button" aria-pressed={engineView==='engines'} onClick={()=>setEngineView('engines')}>Motores en vivo</button></div>
-        {engineView==='hours'?<HourlyDay now={now} data={d?.paired_audit?.hourly_individual} fresh={fresh}/>:<>
+        {engineView==='hours'?<HourlyDay now={now} data={hourly} fresh={ready}/>:<>
         <div className="pro-engine-labels"><span>Motor</span><span>Dirección</span><span>Acierto registrado*</span></div>
         {rows.map(r=><button className="pro-engine" type="button" key={r.id} aria-pressed={selected.id===r.id} onClick={()=>setFocus(r.id)}><span><b>{r.label}</b>{r.hint&&<small>{r.hint}</small>}</span><Direction value={r.side}/><span className="pro-result">{r.stats?.n?pct(r.stats.hits/r.stats.n):'—'}<small>{r.stats?.n?r.stats.hits+'/'+r.stats.n+' · '+(r.stats.n-r.stats.hits)+(r.stats.n-r.stats.hits===1?' error':' errores'):'Sin cierres'}</small></span></button>)}
         <p>* Aciertos sobre cierres de todos los días. Cada motor tiene su propio historial. El guion indica que no hay señal vigente.</p></>}
@@ -338,6 +355,7 @@ function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
           {targetCached&&<small className="pro-market-wait" role="status">Reconectando Kalshi · último objetivo confirmado</small>}
           {!target&&<small className="pro-market-wait" role="status">Reconectando Kalshi · esperando objetivo del contrato vigente</small>}
         </div>
+        {research?<ResearchCards mode={research} data={exp.data} live={point} start={start} now={now}/>:<>
         <div className="pro-fixed-section"><h2>BTC · SELECTOR HORARIO 70/20/10 · PRUEBA</h2><span>{time(start)} – {time(end)}{weightedSelection?' · Motor: '+(selectorNames[weightedSelection.model]??weightedSelection.model):' · Esperando selección'}</span><strong className={directionClass(side(weightedSelection?.score))}>{side(weightedSelection?.score)==='SUBE'?'↑ SUBE':side(weightedSelection?.score)==='BAJA'?'↓ BAJA':'EN ESPERA'}</strong><small>70% historial horario · 20% últimos 20 · 10% últimos 4</small><small>{weightedSelection?.evidence.mode==='weighted_hour'?'Selección por hora · muestra ajustada':weightedSelection?.evidence.mode==='weighted_global'?'Muestra horaria corta · usa historial global':weightedSelection?.evidence.mode==='fallback_v6'?'Muestra insuficiente · respaldo V6':'Señal fija por 15 min · solo análisis'}</small><small>{weightedStats?.n?'Aciertos propios: '+weightedStats.hits+'/'+weightedStats.n+' · '+pct(weightedStats.hits/weightedStats.n):'Aún sin cierres propios'}</small>{weightedPair&&weightedPair.n>0&&<small>Comparación emparejada: {weightedPair.weighted_hits}/{weightedPair.n} nuevo · {weightedPair.original_hits}/{weightedPair.n} original</small>}</div>
         <div className="pro-fixed-section"><h2>BTC · SELECTOR HORARIO EXPERIMENTAL 15M</h2><span>{time(start)} – {time(end)}{hourSelection?' · Motor: '+(selectorNames[hourSelection.model]??hourSelection.model):' · Esperando selección'}</span><strong className={directionClass(side(hourSelection?.score))}>{side(hourSelection?.score)==='SUBE'?'↑ SUBE':side(hourSelection?.score)==='BAJA'?'↓ BAJA':'EN ESPERA'}</strong><small>Resultado fijo hasta el cierre · Coinbase · Prueba</small></div>
         <div className="pro-fixed-section historical-signal">
@@ -357,14 +375,16 @@ function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
           {v7&&<small>Tendencia {v7.evidence.context.trend??'—'} · Volatilidad {v7.evidence.context.regime??'—'} · Emitida en {(v7.made-start).toFixed(1)} s</small>}
           <small>{v7Stats?.n?'Aciertos propios: '+v7Stats.hits+'/'+v7Stats.n+' · '+pct(v7Stats.hits/v7Stats.n):'Aún sin cierres propios'}</small>
         </div>
-        <HourlyPerformance now={now} data={d?.paired_audit?.hourly_individual} fresh={fresh}/>
+        </>}
+        <HourlyPerformance now={now} data={hourly} fresh={ready}/>
         <p className="pro-market-note">El objetivo Kalshi es informativo; no influye en los motores. Kalshi liquida con el índice BRTI.</p>
       </section>
     <div className="pro-bottom">
+      {research&&<small>V8 del Panel Pro · Referencia independiente de este experimento</small>}
       {!delay&&<MicrostructurePanel data={micro.data} now={now} error={micro.isError}/>}
-      <Comparison v7={d?.v7} mismatch={d?.paired_audit?.mismatches} common={d?.historical_hour?.common}/>
-      <HistoryPanel delay={delay}/>
-      <MotorArchive delay={delay} now={now} audit={d}/>
+      {research?<><Comparison groups={exp.data?.groups}/><Pairs data={exp.data}/></>:<Comparison v7={d?.v7} mismatch={d?.paired_audit?.mismatches} common={d?.historical_hour?.common}/>}
+      <HistoryPanel key={research} research={research} delay={research?settings[research].seconds/60:delay}/>
+      <MotorArchive key={'archive-'+research} research={research} delay={research?settings[research].seconds/60:delay} now={now} audit={research?undefined:d}/>
       <section className="pro-card"><div className="pro-card-head"><h2><CheckCircle2 size={17}/> Historial V5</h2><small>Últimos {hist.length} cierres</small></div>
       <div className="pro-history">{hist.map(x=><span key={x.start} className={x.actual===x.directions.v5?'hit':'miss'} title={time(x.start)+' · '+(x.actual===x.directions.v5?'Acierto':'Error')} aria-label={time(x.start)+' '+(x.actual===x.directions.v5?'Acierto':'Error')}>{x.actual===x.directions.v5?'✓':'×'}</span>)}</div>
       <div className="pro-history-stat"><div><small>Aciertos</small><b className="pro-up">{hits}</b></div><div><small>Errores</small><b className="pro-down">{hist.length-hits}</b></div><div><small>Precisión</small><b>{hist.length?pct(hits/hist.length):'—'}</b></div></div>
@@ -373,6 +393,7 @@ function Forecast({delay,choose}:{delay:number;choose:(v:number)=>void}){
       <section className="pro-card"><div className="pro-card-head"><h2><Activity size={17}/> Contexto de mercado</h2></div><div className="pro-context"><span>Volatilidad</span><strong>{adaptive?.context.regime??'—'}</strong><span>Tendencia</span><strong>{adaptive?.context.trend??'—'}</strong><span>DeepLOB</span><strong>{d?.book_target?d.book_count+' / '+d.book_target:'—'}</strong></div></section>
     </div>
     </div>
+    {children}
     <footer>Solo análisis · Las señales se fijan por intervalo. No se ejecutan órdenes. El panel original y Oro permanecen disponibles en la barra superior.</footer>
   </div></main>
 }
