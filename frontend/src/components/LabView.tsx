@@ -29,7 +29,7 @@ function Sources({feeds,now}:{feeds:Report['external'];now:number}){
  <div className="labGrid sources">
  <article><small>KALSHI · HISTORIAL</small><h3>DegenHedge</h3>
  {degen?.status==='ok'?<><strong>{pct(degen.hits,degen.n)}</strong><p>{degen.hits} aciertos · {degen.n-degen.hits} errores · hasta {date(degen.through)}</p></>:<p>Historial externo no disponible</p>}
- <p>La API pública no incluye alertas en vivo.</p><Link text="Registro de DegenHedge" url="https://degenhedge.com/results/"/></article>
+ <PrivateAlerts/><Link text="Registro de DegenHedge" url="https://degenhedge.com/results/"/></article>
  <article><small>BINANCE · RANGO DE 15 MIN</small><h3>BtcForecaster</h3>
  {range?.status==='ok'&&now<range.end?<><strong>{usd(range.low)} – {usd(range.high)}</strong><p>{clock(range.start)} – {clock(range.end)} · Rango estimado del 90 %. Sin señal direccional.</p></>:<p>Sin rango vigente</p>}
  <Link text="Datos de BtcForecaster" url="https://btcforecaster.com/"/></article>
@@ -85,4 +85,64 @@ export default function LabView(){
  <div className="labScroll"><table><thead><tr>{['Día','Inicio','Emitida','Decisión','Filtro','Referencia','Corte','Cierre','Resultado'].map(x=><th key={x}>{x}</th>)}</tr></thead>
  <tbody>{rows.filter(r=>r.m===mode).map(r=><tr key={r.t}><td>{date(r.t)}</td><td>{clock(r.t)}</td><td>{clock(r.made)}</td><td>{direction(r.signal)}</td><td>{r.reason}</td><td>{usd(r.ref)}</td><td>{usd(r.price)}</td><td>{r.final?usd(r.final):'—'}</td><td>{r.signal===null?'Abstención':r.actual===null?'Sin cierre':r.signal===r.actual?'Acierto':'Fallo'}</td></tr>)}</tbody></table></div></section>
  </div></main>
+}
+
+type DgState={status:string;updated:number;hits:number;n:number;rows:{end:number;side:string;actual:string|null;price:number|null}[]}
+function PrivateAlerts(){
+ const [open,show]=useState(false)
+ const [key,setKey]=useState('')
+ const [data,setData]=useState<DgState>()
+ const [err,error]=useState('')
+ const [img,draw]=useState('')
+ const [busy,setBusy]=useState(false)
+ const headers={Authorization:'Bearer '+key}
+ useEffect(()=>{
+  if(!key)return
+  let stopped=false, timer:number, url=''
+  async function poll(){
+   try{
+    const res=await fetch('/api/dg/status',{headers,cache:'no-store'})
+    if(!res.ok)throw Error(res.status===403?'Clave del panel incorrecta':'Servicio no disponible')
+    const d:DgState=await res.json()
+    if(stopped)return
+    setData(d);error('')
+    if(d.status==='esperando QR'){
+     const q=await fetch('/api/dg/qr',{headers,cache:'no-store'})
+     if(q.ok){
+      const blob=await q.blob()
+      if(stopped)return
+      URL.revokeObjectURL(url);url=URL.createObjectURL(blob);draw(url)
+     }
+    }else draw('')
+   }catch(e){if(!stopped){error(String(e));draw('');setData(undefined)}}
+   if(!stopped)timer=window.setTimeout(poll,4000)
+  }
+  void poll()
+  return ()=>{stopped=true;clearTimeout(timer);URL.revokeObjectURL(url)}
+ },[key])
+ function close(){setKey('');setData(undefined);error('');draw('');show(false)}
+ const side=(v:string)=>v==='UP'?'↑ SUBE':'↓ BAJA'
+ const now=Date.now()/1000
+ const live=data?.rows.find(r=>now<r.end&&now>=r.end-900)
+ return <div style={{margin:'12px 0'}}>
+ <button onClick={()=>open?close():show(true)}>{open?'Cerrar vista privada':'Telegram · Alertas privadas'}</button>
+ {open&&!key&&<form onSubmit={e=>{e.preventDefault();setKey(String(new FormData(e.currentTarget).get('key')).trim())}}>
+ <p>Clave privada DG_PANEL_KEY de Railway</p>
+ <input style={{maxWidth:'100%'}} type="password" autoComplete="off" name="key" required aria-label="Clave del panel privado"/><button>Entrar</button></form>}
+ {err&&<p role="alert">{err}</p>}
+ {data&&<>
+ <p>Telegram · {data.status} {data.updated>0&&' · última lectura '+clock(data.updated)}</p>
+ {data.status!=='conectado'&&!img&&<button disabled={busy} onClick={async()=>{
+ setBusy(true)
+ try{const r=await fetch('/api/dg/link',{method:'POST',headers});if(!r.ok)error('Revisa la configuración en Railway')}
+ finally{setBusy(false)}
+ }}>Vincular Telegram</button>}
+ {img&&<><p>Telegram → Ajustes → Dispositivos → Vincular dispositivo. Escanea solo desde tu cuenta.</p>
+ <img alt="Vinculación privada de Telegram" src={img} style={{background:'white',width:'100%',maxWidth:330,height:'auto'}}/></>}
+ {data.status==='conectado'&&<strong>{now-data.updated>60?'DATOS ATRASADOS':live?side(live.side)+' · '+clock(live.end):'SIN ALERTA VIGENTE'}</strong>}
+ <p>{data.hits} aciertos · {data.n-data.hits} errores · {pct(data.hits,data.n)}</p>
+ <details><summary>Cierres de Telegram · Chicago</summary>
+ {data.rows.map(r=><p key={r.end}>{date(r.end)} {clock(r.end)} · {side(r.side)} · {r.price===null?'—':usd(r.price)} · {r.actual?r.actual===r.side?'Acierto':'Error':'Sin resultado'}</p>)}</details>
+ </>}
+ </div>
 }
