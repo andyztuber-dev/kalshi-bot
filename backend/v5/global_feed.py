@@ -18,7 +18,7 @@ feeds = {
         dict(method='subscribe', params=dict(channel='trade',symbol=['BTC/USD'],snapshot=False))]),
     'Bitstamp': ('wss://ws.bitstamp.net', [
         dict(event='bts:subscribe',data=dict(channel=c+'_btcusd')) for c in ('order_book','live_trades')]),
-    'Binance': ('wss://stream.binance.com:9443/stream?streams=btcusdt@depth5@100ms/btcusdt@aggTrade', []),
+    'Binance': ('wss://data-stream.binance.vision/stream?streams=btcusdt@depth5@100ms/btcusdt@aggTrade', []),
     'OKX': ('wss://ws.okx.com:8443/ws/v5/public', [
         dict(op='subscribe',args=[dict(channel=c,instId='BTC-USDT') for c in ('books5','trades')])]),
     'Bybit': ('wss://stream.bybit.com/v5/public/spot', [
@@ -38,6 +38,7 @@ class Market:
         self.trade = None
         self.rows = deque(maxlen=WINDOW+3)
         self.oi = self.rate = None
+        self.provider = self.issue = None
         self.drop = 0
         self.levels = []
 
@@ -133,18 +134,32 @@ class Market:
 async def stream(session,k,m):
     url,subs=feeds[k]
     backoff=1
+    if k=='Binance':
+        endpoints=[('Binance',url),('Binance.US',url.replace('data-stream.binance.vision','stream.binance.us:9443'))]
+    else:
+        endpoints=[(k,url)]
+    index=0
     while True:
+        provider,url=endpoints[index]
+        if m.provider!=provider:
+            m.rows.clear()
+        m.provider=provider
         try:
             async with session.ws_connect(url,heartbeat=18,receive_timeout=35) as ws:
                 for sub in subs:
                     await ws.send_json(sub)
                 last=time.monotonic()
+                connected=last
+                m.issue=None
                 async for msg in ws:
                     if msg.type!=aiohttp.WSMsgType.TEXT:
                         break
                     if time.monotonic()-last>18 and k.startswith('Bybit'):
                         await ws.send_json({'op':'ping'})
                         last=time.monotonic()
+                    if k=='Binance' and provider=='Binance' and time.monotonic()-connected>30:
+                        if not m.trade or time.time()-m.trade[0]>30 or not m.book or time.time()-m.book[0]>10:
+                            raise TimeoutError('stale market feed')
                     if msg.data=='pong':
                         continue
                     d=json.loads(msg.data)
@@ -156,7 +171,11 @@ async def stream(session,k,m):
                         m.drop+=1
                     backoff=1
         except Exception as e:
-            logging.warning('V9 %s: %s',k,type(e).__name__)
+            m.issue='HTTP '+str(e.status) if isinstance(e,aiohttp.WSServerHandshakeError) else type(e).__name__
+            logging.warning('V9 %s: %s',provider,m.issue)
+            if k=='Binance' and getattr(e,'status',None) in (403,451) and provider=='Binance':
+                endpoints=endpoints[1:]
+        index=(index+1)%len(endpoints)
         m.book=m.trade=m.oi=m.rate=None
         await asyncio.sleep(backoff)
         backoff=min(60,backoff*2)

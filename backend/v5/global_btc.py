@@ -9,7 +9,7 @@ from collections import deque
 from contextlib import closing
 
 import aiohttp
-from . import ROOT, STEP
+from . import ROOT, STEP, global_science
 from .global_feed import Market, WINDOW, feeds, stream
 
 FILE=ROOT/'global-btc-v1.sqlite3'
@@ -24,7 +24,7 @@ def snapshot(markets,now):
     for name,m in markets.items():
         age=round((now-m.trade[0])*1000) if m.trade else None
         live[name]=dict(age=age,lag=round((m.trade[0]-m.trade[2])*1000) if m.trade else None,
-                        dropped=m.drop,ok=False)
+                        dropped=m.drop,ok=False,provider=m.provider,issue=m.issue,bookAge=round((now-m.book[0])*1000) if m.book else None)
         if not m.book or not 0<=now-m.book[0]<8 or age is None or not 0<=age<20000:
             continue
         _,b,a,x,y=m.book
@@ -102,8 +102,10 @@ def record(db,points,markets,t,period):
     with db:
         if period==WINDOW and points[-1]['price']:
             db.execute('INSERT OR IGNORE INTO marks VALUES(?,?)',(t,points[-1]['price']))
-        db.execute('INSERT OR IGNORE INTO forecasts VALUES(?,?,?,?)',
+        added=db.execute('INSERT OR IGNORE INTO forecasts VALUES(?,?,?,?)',
                    (period,t,made,json.dumps(data,allow_nan=False)))
+    if added.rowcount:
+        global_science.save(points,t,period,data)
 
 
 def compare(rows,others):
@@ -182,6 +184,11 @@ def reports(now):
                     if r['ref'] and r['final']:
                         r['actual']=int(r['final']>r['ref'])
             result[str(period)]=compare(rows,others)
+            try:
+                result[str(period)]['science']=global_science.report(rows,period,now)
+            except Exception:
+                import logging
+                logging.exception('V9 scientific metrics unavailable')
     return result
 
 
