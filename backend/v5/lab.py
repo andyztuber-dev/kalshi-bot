@@ -220,3 +220,7 @@ async def stop():
 def status(response:Response):
     response.headers['Cache-Control']='no-store'
     return dict(server=time.time(),external=external,**state)
+
+# Independent BTC observer; no changes to V9 scoring or storage.
+from .next_cycle import router as next_cycle_router
+router.include_router(next_cycle_router)
