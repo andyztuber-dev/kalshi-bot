@@ -30,6 +30,8 @@ app.include_router(btc_router)
 
 from backend.v5.routes import router as v5_router
 app.include_router(v5_router)
+from backend.v5.global_routes import router as global_btc_router
+app.include_router(global_btc_router)
 from backend.v5.lab import router as lab_router
 app.include_router(lab_router)
 from backend.v5.degen_private import router as dg_router
