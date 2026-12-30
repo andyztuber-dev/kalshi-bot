@@ -2,15 +2,16 @@ import {useQuery} from '@tanstack/react-query'
 import { useState, lazy, Suspense } from 'react'
 import { BtcMarketView } from './components/BtcMarketView'
 
+const LabView = lazy(() => import('./components/LabView'))
 const GoldView = lazy(() => import('./components/GoldView'))
 const ProView = lazy(() => import('./components/ProView'))
 
-type View = 'BTC' | 'ORO' | 'PRO' | 'TIMING' | 'advanced'
+type View = 'BTC' | 'ORO' | 'PRO' | 'TIMING' | 'advanced' | 'LAB'
 
 function App() {
   const [asset,setAsset]=useState<View>(() => {
     const tab = new URLSearchParams(location.search).get('asset')
-    return tab === 'timing' ? 'TIMING' : tab === 'oro' || tab === 'gold' ? 'ORO' : (tab === 'v5' || tab === 'pro') ? 'PRO' : tab === 'advanced' ? 'advanced' : 'BTC'
+    return tab === 'lab' ? 'LAB' : tab === 'timing' ? 'TIMING' : tab === 'oro' || tab === 'gold' ? 'ORO' : (tab === 'v5' || tab === 'pro') ? 'PRO' : tab === 'advanced' ? 'advanced' : 'BTC'
   })
   const disk=useQuery({queryKey:['storage'],refetchInterval:60000,queryFn:async()=>{
     const response=await fetch('/api/v5/storage',{cache:'no-store',signal:AbortSignal.timeout(8000)})
@@ -33,8 +34,8 @@ function App() {
       </div>}
       <header style={{display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:8,padding:'12px 16px',borderBottom:'1px solid #263344',flexShrink:0}}>
         <div className="flex flex-wrap gap-2 max-[480px]:gap-1 max-[480px]:text-xs">
-          {(['BTC','ORO','TIMING','PRO'] as const).map(a=><button key={a} aria-pressed={asset===a} onClick={()=>selectTab(a)}
-            className="py-2 px-3.5 max-[480px]:px-2" style={{background:asset===a?'#29456b':'#131e2e',color:'#e7edf6',border:'1px solid #40536b',borderRadius:6}}>{a==='TIMING'?'Pro 3/5 min':a==='PRO'?'Panel Pro':a+' / USD'}</button>)}
+          {(['BTC','ORO','TIMING','PRO','LAB'] as const).map(a=><button key={a} aria-pressed={asset===a} onClick={()=>selectTab(a)}
+            className="py-2 px-3.5 max-[480px]:px-2" style={{background:asset===a?'#29456b':'#131e2e',color:'#e7edf6',border:'1px solid #40536b',borderRadius:6}}>{a==='LAB'?'V9 + Externos':a==='TIMING'?'Pro 3/5 min':a==='PRO'?'Panel Pro':a+' / USD'}</button>)}
         </div>
         <div className="flex items-center gap-2 justify-between sm:gap-5 max-sm:w-full text-xs">
           <span style={{color:'#a0aec0'}}><span className="max-[380px]:hidden">Análisis predictivo · </span>Sin órdenes</span>
@@ -45,7 +46,7 @@ function App() {
         </div>
       </header>
       {bitcoin?<BtcMarketView advanced={advanced}/>:
-        <Suspense fallback={<div style={{padding:20}}>Cargando panel…</div>}>{asset==='ORO'?<GoldView/>:<ProView key={asset} timed={asset==='TIMING'}/>}</Suspense>}
+        <Suspense fallback={<div style={{padding:20}}>Cargando panel…</div>}>{asset==='LAB'?<LabView/>:asset==='ORO'?<GoldView/>:<ProView key={asset} timed={asset==='TIMING'}/>}</Suspense>}
     </div>
   )
 }

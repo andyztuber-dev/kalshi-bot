@@ -30,6 +30,8 @@ app.include_router(btc_router)
 
 from backend.v5.routes import router as v5_router
 app.include_router(v5_router)
+from backend.v5.lab import router as lab_router
+app.include_router(lab_router)
 
 from backend.gold import router as gold_router
 app.include_router(gold_router)
