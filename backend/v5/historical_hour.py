@@ -54,7 +54,7 @@ def current(db, t, now):
     return ref, scores
 
 
-def open_call(db, now, clock=None):
+def open_call(db,now,clock=None,prepared=None):
     t = int(now//STEP)*STEP
     if not hour_selector.ready(db,t,now):
         return False
@@ -65,7 +65,7 @@ def open_call(db, now, clock=None):
         return False
     ref, scores = opening
     hour = datetime.fromtimestamp(t, ZoneInfo("America/Chicago")).strftime("%H")
-    ranks = ranking(paired_audit.hourly_individual(db, t)["models"], hour)
+    ranks = ranking((prepared if prepared is not None else paired_audit.hourly_individual(db, t)["models"]), hour)
     for idx, (key, hits, n) in enumerate(ranks):
         if not paired_audit.valid(scores.get(key)):
             continue
