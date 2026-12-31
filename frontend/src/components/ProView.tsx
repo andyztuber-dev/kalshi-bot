@@ -125,9 +125,9 @@ function Comparison({common,v7,mismatch,groups}:{groups?:Record<"old"|"all"|"tri
     </details>}
   </section>
 }
-export default function ProView({timed=false,...props}:ResearchProps&{timed?:boolean}){
-  const [mode,choose]=useState(3)
-  return <Forecast {...props} key={timed?mode:0} delay={timed?mode:0} choose={choose}/>
+export default function ProView({timed=false,initialDelay=3,onDelay,...props}:ResearchProps&{timed?:boolean;initialDelay?:number;onDelay?:(m:number)=>void}){
+  const [mode,choose]=useState(initialDelay)
+  return <Forecast {...props} key={timed?mode:0} delay={timed?mode:0} choose={onDelay??choose}/>
 }
 function Forecast({delay,choose,research,onMode,children}:ResearchProps&{delay:number;choose:(v:number)=>void}){
   const exp=useResearch(research)
