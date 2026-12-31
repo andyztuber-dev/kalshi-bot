@@ -5,7 +5,7 @@ import {motorNames} from './hourlyPerformance'
 import './lab.css'
 
 type Call={t:number;m:number;made:number;signal:number|null;reason:string;strength:number;support:number;votes:number;retreat:boolean;ref:number;price:number;actual:number|null;final:number|null}
-type Feed={status:string;end:number;start:number;signal:number|null;low:number;high:number;through:number;hits:number;n:number}
+type Feed={received?:number;error?:string;retry?:number;status:string;end:number;start:number;signal:number|null;low:number;high:number;through:number;hits:number;n:number}
 type Summary={baselineHits:number;pairs:Record<string,{hits:number;n:number;v9:number}>;closed:number;pending:number;skipped:number}
 type Report={server:number;updated:number;external:Record<string,Feed>;rows:Call[];summary:Record<number,Summary>}
 const fmt=new Intl.DateTimeFormat('es-US',{timeZone:'America/Chicago',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
@@ -22,22 +22,26 @@ function name(k:string){
 }
 const direction=(n:number|null)=>n===null?'SIN SEÑAL':n?'↑ SUBE':'↓ BAJA'
 function Link({url,text}:{url:string;text:string}){return <a target="_blank" href={url} rel="noreferrer">{text} ↗</a>}
+function FeedInfo({feed}:{feed?:Feed}){
+ return <small>{feed?.received?'Última lectura válida '+date(feed.received)+' Chicago':''}
+ {feed?.error&&<> · {feed.error} · Reintento {feed.retry?clock(feed.retry):'pendiente'}</>}</small>
+}
 function Sources({feeds,now}:{feeds:Report['external'];now:number}){
  const {range,degen,terry}=feeds
  const [open,set]=useState(false)
  return <section><h2>Cuatro fuentes externas</h2>
  <p>Resultados de cada proveedor. Se mantienen separados de los votos y las estadísticas de Coinbase.</p>
  <div className="labGrid sources">
- <article><small>KALSHI · HISTORIAL</small><h3>DegenHedge</h3>
+ <article><small>KALSHI · HISTORIAL</small><h3>DegenHedge</h3><FeedInfo feed={degen}/>
  {degen?.status==='ok'?<><strong>{pct(degen.hits,degen.n)}</strong><p>{degen.hits} aciertos · {degen.n-degen.hits} errores · hasta {date(degen.through)}</p></>:<p>Historial externo no disponible</p>}
  <PrivateAlerts/><Link text="Registro de DegenHedge" url="https://degenhedge.com/results/"/></article>
- <article><small>BINANCE · RANGO DE 15 MIN</small><h3>BtcForecaster</h3>
+ <article><small>BINANCE · RANGO DE 15 MIN</small><h3>BtcForecaster</h3><FeedInfo feed={range}/>
  {range?.status==='ok'&&now<range.end?<><strong>{usd(range.low)} – {usd(range.high)}</strong><p>{clock(range.start)} – {clock(range.end)} · Rango estimado del 90 %. Sin señal direccional.</p></>:<p>Sin rango vigente</p>}
  <Link text="Datos de BtcForecaster" url="https://btcforecaster.com/"/></article>
  <article><small>POLYMARKET · APLICACIÓN</small><h3>BTC 15m Predictor</h3>
  <p>Vista del proveedor. La web no importa ni registra esas señales.</p>
  <button aria-expanded={open} onClick={()=>set(!open)}>{open?'Cerrar vista':'Ver predictor aquí'}</button> <Link text="Abrir original" url="https://adam01140114.github.io/btc-15m-predictor/"/></article>
- <article><small>POLYMARKET · API DE 15 MIN</small><h3>TerryCalls</h3>
+ <article><small>POLYMARKET · API DE 15 MIN</small><h3>TerryCalls</h3><FeedInfo feed={terry}/>
  {terry?.status==='ok'&&now<terry.end?<><strong>{direction(terry.signal)}</strong><p>Cierre {clock(terry.end)} · Fuente TerryCalls</p></>:<p>{terry?.status==='key'?'Pendiente de clave de TerryCalls':'Sin datos vigentes'}</p>}
  <Link text="Acceso de TerryCalls" url="https://terrycalls.com/developers"/></article>
  </div>
@@ -85,7 +89,7 @@ function LabExtras({mode,pick}:{mode:number;pick:(n:number)=>void}){
  {Object.entries(summary.pairs).map(([k,v])=><tr key={k}><td>{name(k)}</td><td>{v.n}</td><td>{v.hits}</td><td>{v.n-v.hits}</td><td>{pct(v.hits,v.n)}</td><td>{v.v9}</td><td>{v.n-v.v9}</td><td>{pct(v.v9,v.n)}</td></tr>)}
  </tbody></table></div>:<p>Esperando la primera señal con cierre verificado. Las abstenciones no cuentan como fallos.</p>}
  </section>
- <Sources feeds={data.external} now={now}/>
+ {isError||now-data.server>=15?<p>Reconectando fuentes externas…</p>:<Sources feeds={data.external} now={now}/>}
  <section><h2>Historial · {label(mode)}</h2><p>Últimos registros desde la activación · Chicago</p>
  <div className="labScroll"><table><thead><tr>{['Día','Inicio','Emitida','Decisión','Filtro','Referencia','Corte','Cierre','Resultado'].map(x=><th key={x}>{x}</th>)}</tr></thead>
  <tbody>{rows.filter(r=>r.m===mode).map(r=><tr key={r.t}><td>{date(r.t)}</td><td>{clock(r.t)}</td><td>{clock(r.made)}</td><td>{direction(r.signal)}</td><td>{r.reason}</td><td>{usd(r.ref)}</td><td>{usd(r.price)}</td><td>{r.final?usd(r.final):'—'}</td><td>{r.signal===null?'Abstención':r.actual===null?'Sin cierre':r.signal===r.actual?'Acierto':'Fallo'}</td></tr>)}</tbody></table></div></section>

@@ -55,7 +55,7 @@ function render(){
  $('signal').textContent=!live?'Sin datos recientes':current?side(current.signal):left>0?'Corte en '+clock(left):left> -55?'Evaluando…':'Sin captura'
  $('signal').className=current?.signal==null?'':current.signal?'up':'down'
  $('info').textContent=current?current.reason+' · '+current.support+'/'+current.votes+' votos · '+fmt(current.price)+' ›':'Señales fuertes · toca para ver los criterios'
- const key=[m,t,data?.updated,live].join('-')
+ const key=[m,t,data?.updated,live,elapsed<15,...Object.values(data?.external||{}).map(v=>v.end<=now)].join('-')
  if(last===key)return
  last=key
  const a=data?.summary?.[m],n=a?a.closed-a.skipped:0
@@ -65,14 +65,21 @@ function render(){
  $('sources').replaceChildren()
  for(const [k,label] of Object.entries({range:'BTC Forecaster',terry:'TerryCalls',degen:'DegenHedge'})){
  const v=data?.external?.[k]
- let value='Sin conexión',explain='Fuente no disponible'
+ let value=v?.error||'Esperando fuente',explain='Fuente independiente'
+ if(elapsed>=15)value=explain='Reconectando al panel'
  if(v?.status==='key')value=explain='Requiere clave'
- if(live&&v?.status==='ok'){
+ if(elapsed<15&&v?.status==='ok'){
  if(k==='degen'){value=v.hits+'/'+v.n+' aciertos';explain='Registro publicado por el proveedor hasta '+date(v.through)+' Chicago. No es una señal en vivo.'}
  else if(v.end<=now)value=explain='Lectura vencida'
  else if(k==='range'){value=fmt(v.low)+' – '+fmt(v.high);explain='Rango del 90% publicado para '+date(v.start)+' a '+date(v.end)+' Chicago. Puede diferir de la ventana de V9.'}
  else {value=side(v.signal);explain='Pronóstico externo hasta '+date(v.end)+' Chicago.'}
  }
+ if(v?.error&&elapsed<15){
+   if(v.status==='ok'&&v.end>now)value+=' · Última válida'
+   value+=' · Reintento'
+   explain+='\n'+v.error+' · Reintento '+date(v.retry)
+ }
+ if(v?.received)explain+='\nÚltima lectura válida '+date(v.received)+' Chicago'
  row('sources',label,value+' ›',()=>show(label,value+'\n'+explain))
  }
  $('history').replaceChildren()
