@@ -51,7 +51,7 @@ const scores=o=>Object.entries(o||{}).map(([k,v])=>k.toUpperCase()+'   '+pct(v)+
 const venues=s=>Object.entries(s?.live||{}).map(([k,v])=>(v.provider||k)+' · '+(v.ok?'activa':'sin datos válidos')+' · '+(v.age??'—')+' ms desde operación').join('\n')
 const flow=s=>s?'Últimos 60 s · volumen comprador agresivo '+(s.buyers?.toFixed(1)??'—')+'%\nVolumen '+s.volume.toFixed(3)+' BTC\nCVD '+s.cvd.toFixed(3)+' BTC\nFlujo neto ≥ 100 000 USD equivalentes '+s.big.toFixed(3)+' BTC\nLiquidaciones netas observadas '+s.liq.toFixed(3)+' BTC\nDesequilibrio del libro '+s.book.toFixed(3):'Sin datos'
 function inspect(r,d){
- show('Corte +'+mm(d),r.status+' · '+side(r.signal)+'\nApertura '+money(r.ref)+' · Lectura '+money(r.market?.price)+'\nCierres para aprender '+(r.n??'—')+
+ show('Corte +'+mm(d),r.status+' · '+side(r.signal)+(r.missing?'\n'+r.missing.join('\n'):'')+(r.recovered?.length?'\nReferencias recuperadas de Coinbase: '+r.recovered.length:'')+'\nApertura '+money(r.ref)+' · Lectura '+money(r.market?.price)+'\nCierres para aprender '+(r.n??'—')+
  (r.p!=null?'\nP(sube) '+pct(r.p)+' · P(baja o igual) '+pct(1-r.p):'')+
  (r.final?'\nCierre '+money(r.final)+' · '+outcome(r):'')+
  (r.made?'\nRegistro '+date(r.t,true)+' · retraso '+Math.round((r.made-r.t-d)*1000)+' ms':'')+
@@ -62,21 +62,27 @@ function inspect(r,d){
  link('Historial de este horario ›',()=>historyView(false,0,d))
 }
 const outcome=r=>r.signal==null?r.status:r.final==null?'Pendiente':Number(r.final>r.ref)===r.signal?'Acierto':'Error'
-async function historyView(compare,page=0,delay=0){
- show(compare?'Comparar con V9':'Historial V12','Cargando…')
+async function historyView(compare,page=0,delay=0,key='v9'){
+ const name=key.toUpperCase()
+ show(compare?'Comparar con '+name:'Historial V12','Cargando…')
  const token=screen
  try{
  const res=await fetch(api+'history?offset='+page,{cache:'no-store',signal:AbortSignal.timeout(8000)})
  const all=await res.json()
  if(token!==screen)return
  const rows=all.filter(r=>!delay||r.d===delay)
- const pairs=rows.filter(r=>r.signal!=null&&r.v9!=null&&r.final!=null)
+ const pairs=rows.filter(r=>r.signal!=null&&r[key]!=null&&r.final!=null)
  const wins=k=>pairs.filter(r=>r[k]===Number(r.final>r.ref)).length
  const summary=['Media','Fuerte','Excepcional'].map(k=>{const a=rows.filter(r=>r.status===k&&r.final!=null);return k+' · '+a.filter(r=>outcome(r)==='Acierto').length+'/'+a.length}).join('\n')
- show(compare?'Comparar con V9':'Historial '+(delay?'+'+mm(delay):'V12'),!rows.length?'Sin registros en esta página':compare?'Solo señales comunes cerradas de esta página · '+pairs.length+'\nAciertos V12 '+wins('signal')+' · V9 '+wins('v9'):'Aciertos / cierres de esta página\n'+summary)
- if(page)link('‹ Más recientes',()=>historyView(compare,page-80,delay))
- for(const r of compare?pairs:rows)link(date(r.t,true)+' +'+mm(r.d)+' · '+side(r.signal)+' · '+outcome(r)+(compare?' · V9 '+side(r.v9):''),()=>inspect(r,r.d))
- if(all.length===80)link('Anteriores ›',()=>historyView(compare,page+80,delay))
+ show(compare?'Comparar con '+name:'Historial '+(delay?'+'+mm(delay):'V12'),!rows.length?'Sin registros en esta página':compare?'Solo señales comunes cerradas de esta página · '+pairs.length+'\nAciertos V12 '+wins('signal')+' · '+name+' '+wins(key):'Aciertos / cierres de esta página\n'+summary)
+ if(compare){
+   for(const peer of ['v9','v10','v11'])link(peer.toUpperCase()+(peer==='v9'?' · mismo corte':' · apertura')+' ›',()=>historyView(true,0,delay,peer))
+   for(const d of cuts)link('Corte +'+mm(d)+' ›',()=>historyView(true,0,d,key))
+   link('Todos los cortes ›',()=>historyView(true,0,0,key))
+ }
+ if(page)link('‹ Más recientes',()=>historyView(compare,page-80,delay,key))
+ for(const r of compare?pairs:rows)link(date(r.t,true)+' +'+mm(r.d)+' · '+side(r.signal)+' · '+outcome(r)+(compare?' · '+name+' '+side(r[key]):''),()=>inspect(r,r.d))
+ if(all.length===80)link('Anteriores ›',()=>historyView(compare,page+80,delay,key))
  }catch{if(screen===token)show('Historial','No se pudo consultar. Intenta de nuevo.')}
 }
 function go(k){
@@ -87,7 +93,7 @@ function go(k){
  if(k==='time')return show('Ventana de 15 minutos',date(t,true)+' – '+date(t+900)+' Chicago\n'+cuts.map(d=>'+'+mm(d)+' · '+date(t+d)+':'+mm(d).slice(-2)).join('\n'))
  if(k==='price')return show('Bitcoin · Coinbase','Apertura '+money(ref)+'\nÚltima operación '+money(s.price)+'\nLa dirección en vivo compara ambos precios. Se actualiza con el mercado y no cambia las señales guardadas.')
  if(k==='chart')return show('Precios observados',chart.slice().reverse().map(([ts,p])=>mm(ts-t)+' · '+money(p)).join('\n')||'Esperando operaciones')
- if(k==='motors')return show('Puntuaciones de apertura','El contador muestra los motores disponibles de nueve. Cada corte ajusta estos valores por tiempo, volatilidad y precio.\n\n'+scores(raw))
+ if(k==='motors')return show('Puntuaciones de apertura','El contador muestra los motores disponibles de nueve. Cada corte ajusta estos valores por tiempo, volatilidad y precio.\n\n'+scores(raw)+'\n\nCierres históricos y peso por motor (últimos 15 días)\n'+Object.entries(data.prior||{}).map(([k,v])=>k.toUpperCase()+' · '+v.n+' · ×'+v.weight.toFixed(3)).join('\n'))
  if(k==='venues')return show('Bolsas con datos válidos',venues(s)+'\n\nFuturos se muestran aparte de las seis bolsas al contado.')
  if(k==='flow')return show('Presión compradora',flow(s))
 }

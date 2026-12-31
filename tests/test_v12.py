@@ -66,3 +66,30 @@ class V12(unittest.TestCase):
                 self.assertEqual(routes.history(Response())[0]['final'],101)
                 db.close()
                 self.assertEqual(src.read_bytes(),original)
+
+    def test_resume(self):
+        db=sqlite3.connect(':memory:')
+        v.init(db)
+        v.save(db,0,169,169.1,dict(signal=1))
+        v.checkpoint(db,[(1,45),(100,51),(940,52),(1002,60)],1000,0)
+        self.assertEqual(v.restore(db,1001),[(1,45),(100,51),(940,52)])
+        v.checkpoint(db,[],1200,1000)
+        self.assertEqual(v.restore(db,1200),[(940,52)])
+        self.assertEqual(db.execute('SELECT count(*) FROM marks').fetchone()[0],1)
+        db.close()
+
+    def test_history_priors(self):
+        slots={i:dict(v5=dict(reference=100,actual=1,probability=.8),
+                      v6=dict(reference=100,actual=1,probability=.2),
+                      flow=dict(reference=102,actual=1,probability=.95))
+               for i in range(120)}
+        priors=v.reliability(slots)
+        self.assertEqual(priors['v5']['weight'],1.5)
+        self.assertEqual(priors['flow']['n'],0)
+        self.assertEqual(priors['v6']['weight'],1.)
+        self.assertIsNone(v.fit([]))
+
+    def test_missing_reason(self):
+        s=dict(price=100,venues=6,volume=2,time=1500)
+        self.assertEqual(v.missing(s,100,dict.fromkeys(v.POOL,.5),.1,[(1440,100)]),
+                         ['Falta la referencia de 15 min'])

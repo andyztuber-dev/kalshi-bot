@@ -94,4 +94,23 @@ def history(response:Response,offset:int=0):
                     row['v9']=item.get('signal') if row['d']!=169 else item['picks'].get('v9',{}).get('score')
         except (sqlite3.Error,ValueError,KeyError):
             logging.exception('V12 comparison')
+    for key in ('v10','v11'):
+        path=ROOT/f'pro-{key}.sqlite3'
+        if not rows or not path.exists():
+            continue
+        try:
+            with closing(reader(path)) as db:
+                other={t:json.loads(raw) for t,raw in db.execute(
+                    'SELECT t,data FROM calls WHERE t BETWEEN ? AND ?', (rows[-1]['t'],rows[0]['t']))}
+            refs={}
+            if key=='v11':
+                with closing(reader(ROOT/'journal.sqlite3')) as db:
+                    refs=dict(db.execute("""SELECT t,json_extract(data,'$.reference') FROM calls
+                        WHERE t BETWEEN ? AND ? AND made BETWEEN t AND t+60""",(rows[-1]['t'],rows[0]['t'])))
+            for row in rows:
+                item=other.get(row['t'])
+                if item and row.get('ref') and (refs.get(row['t']) if key=='v11' else item.get('ref'))==row['ref']:
+                    row[key]=item.get('signal')
+        except (sqlite3.Error,ValueError,KeyError):
+            logging.exception('V12 opening comparison')
     return rows
