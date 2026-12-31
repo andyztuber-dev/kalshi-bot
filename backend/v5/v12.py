@@ -27,12 +27,74 @@ log = logging.getLogger(__name__)
 
 def init(db):
     db.executescript("""
+    CREATE TABLE IF NOT EXISTS recent_ticks(ts REAL PRIMARY KEY,price REAL NOT NULL CHECK(price>0));
     CREATE TABLE IF NOT EXISTS marks(
       t INTEGER, delay INTEGER, made REAL, data TEXT NOT NULL,
       PRIMARY KEY(t,delay), CHECK(delay IN (169,300,600,780)),
       CHECK(t%900=0 AND made>=t+delay AND made<t+delay+1));
     CREATE TABLE IF NOT EXISTS outcomes(t INTEGER PRIMARY KEY, ref REAL, final REAL, checked REAL);
     """)
+
+
+def checkpoint(db,tape,now,last):
+    # Only the short restart buffer rotates. Permanent decisions are append-only.
+    batch=[]
+    for ts,p in reversed(tape):
+        if ts<=last:
+            break
+        if now-1000<=ts<=now:
+            batch.append((ts,p))
+    with db:
+        db.executemany('INSERT OR IGNORE INTO recent_ticks VALUES(?,?)',batch)
+        db.execute('DELETE FROM recent_ticks WHERE ts<?',(now-1000,))
+    return now
+
+
+def restore(db,now):
+    return list(db.execute('SELECT ts,price FROM recent_ticks WHERE ts BETWEEN ? AND ? ORDER BY ts',
+                           (now-1000,now)))
+
+
+def reliability(slots):
+    # Prior from independently settled, matching-reference opening forecasts.
+    losses={k:[] for k in POOL}
+    for entries in slots.values():
+        base=entries.get('v5')
+        if not base or base['actual'] is None:
+            continue
+        for k in POOL:
+            r=entries.get(k)
+            if r and r['reference']==base['reference'] and r['actual']==base['actual']:
+                losses[k].append((r['probability']-r['actual'])**2)
+    result={}
+    for k,values in losses.items():
+        n=len(values)
+        # Test historical weighting against a neutral 50% forecast on later slots.
+        cut=int(n*.8)
+        weight=1.
+        if n>=120 and mean(values[cut:])<.25:
+            weight=max(1.,min(1.5,.25/ max(.01,mean(values[:cut]))))
+        result[k]=dict(n=n,weight=weight)
+    return result
+
+
+def historical(t):
+    with closing(hp.reader(ROOT/'journal.sqlite3')) as src:
+        return reliability(hp.windows(src,t-900*1440,t,t,False,True))
+
+
+def missing(s,ref,raw,sigma,tape):
+    reasons=[]
+    if not s['price']: reasons.append('Precio de Coinbase desactualizado')
+    if not ref: reasons.append('Apertura sin verificar')
+    if not sigma: reasons.append('Volatilidad sin validar')
+    if len(raw)<4: reasons.append('Menos de cuatro motores')
+    if s['venues']<3: reasons.append('Menos de tres bolsas')
+    if not s['volume']: reasons.append('Sin volumen reciente')
+    for w in (60,900):
+        if not any(0<=s['time']-w-ts<.025*w for ts,_ in reversed(tape)):
+            reasons.append(f'Falta la referencia de {w//60} min')
+    return reasons
 
 
 def save(db,t,d,now,row):
@@ -114,7 +176,7 @@ def observe(markets,now):
     return s
 
 
-def features(s,ref,raw,sigma,tape,delay):
+def features(s,ref,raw,sigma,tape,delay,prior=None):
     price=s['price']
     if not price or not ref or not sigma or len(raw)<4 or s['venues']<3 or not s['volume']:
         return {}
@@ -138,17 +200,20 @@ def features(s,ref,raw,sigma,tape,delay):
     market=s['book']
     flow=(s['cvd']+.25*s['big'])/v
     liquidity=(sum(h[:4])-sum(h[4:]))/max(.001,sum(h))+math.tanh((s['depth']+s['liq'])/v)
-    ai=mean(2*p-1 for p in votes.values())
+    weights={k:(prior or {}).get(k,{}).get('weight',1.) for k in votes}
+    ai=sum(weights[k]*(2*p-1) for k,p in votes.items())/sum(weights.values())
     trend=mean(moves.values())
     reversal=-math.copysign(1,z)*max(0,-math.copysign(1,z)*moves['60'])
     return dict(x=[market,flow,liquidity,ai,trend,z,reversal],moves=moves,votes=votes)
 
 
-def decision(s,ref,raw,sigma,tape,d,trained):
+def decision(s,ref,raw,sigma,tape,d,trained,prior=None):
     n,model=trained
     row=dict(ref=ref,market=s,raw=raw,n=n,status='Datos insuficientes',signal=None)
-    data=features(s,ref,raw,sigma,tape,d)
+    row['prior']=prior or {}
+    data=features(s,ref,raw,sigma,tape,d,prior)
     if not data:
+        row["missing"]=missing(s,ref,raw,sigma,tape)
         return row
     row.update(data,status='En aprendizaje')
     if model:
@@ -162,6 +227,11 @@ def decision(s,ref,raw,sigma,tape,d,trained):
 
 async def prepare(t):
     trained=await asyncio.to_thread(train,t)
+    try:
+        prior=await asyncio.to_thread(historical,t)
+    except Exception:
+        log.exception('V12 prior unavailable')
+        prior={}
     async with httpx.AsyncClient(timeout=6) as client:
         while time.time()<t+780:
             try:
@@ -170,7 +240,7 @@ async def prepare(t):
                     bars,_=await cb.minutes(client,t,61)
                     if len(bars)==61 and bars[-1][4]==source[0]:
                         sigma=math.sqrt(sum(math.log(b[4]/a[4])**2 for a,b in zip(bars,bars[1:]))/3600)
-                        return (*source,sigma,trained)
+                        return (*source,sigma,trained,prior,bars)
             except Exception:
                 log.exception('V12 opening')
             await asyncio.sleep(12)
@@ -190,6 +260,8 @@ async def run():
     pending=None
     with closing(sqlite3.connect(FILE)) as db:
         init(db)
+        saved=time.time()
+        tape.extend(restore(db,saved))
         async with aiohttp.ClientSession() as session:
             jobs=[asyncio.create_task(stream(session,k,m)) for k,m in markets.items()]
             while True:
@@ -204,15 +276,29 @@ async def run():
                     models={d:(0,None) for d in CUTS}
                     marks={d:json.loads(data) for d,data in db.execute('SELECT delay,data FROM marks WHERE t=?',(t,))}
                     previous=None
+                    prior={}
+                    bars=[]
                 if pending and pending.done():
                     ready=pending.result()
                     if ready:
-                        ref,raw,sigma,models=ready
+                        ref,raw,sigma,models,prior,bars=ready
                     pending=None
                 for d in CUTS:
                     if d not in marks and t+d<=now<t+d+1:
                         if previous and 0<t+d-previous['time']<.35:
-                            row=decision(previous,ref,raw,sigma,list(tape),d,models[d])
+                            samples=list(tape)
+                            # Only use completed Coinbase minute boundaries strictly before the cutoff.
+                            recovered=[]
+                            for w in (60,180,300,600,900):
+                                target=t+d-w
+                                if any(0<=previous['time']-w-ts<.025*w for ts,_ in samples):
+                                    continue
+                                for bar in bars:
+                                    if target==bar[0]+60:
+                                        recovered.append((bar[0]+60,bar[4]))
+                                        break
+                            row=decision(dict(previous,time=t+d) if recovered else previous,ref,raw,sigma,sorted(samples+recovered),d,models[d],prior)
+                            row['recovered']=recovered
                         else:
                             row=dict(status='Sin captura',signal=None)
                         made=time.time()
@@ -222,9 +308,15 @@ async def run():
                 previous=s
                 if s['price']:
                     tape.append((now,s['price']))
+                if now-saved>=3 and min(abs(now-t-d) for d in CUTS)>1:
+                    try:
+                        saved=checkpoint(db,tape,now,saved)
+                    except sqlite3.Error:
+                        saved=now
+                        log.exception('V12 checkpoint')
                 if now-last>=.9:
                     chart={int(ts):p for ts,p in tape if ts>=t}
-                    publish(dict(updated=now,t=t,ref=ref,raw=raw,market=s,marks=marks,
+                    publish(dict(updated=now,t=t,ref=ref,raw=raw,prior=prior,market=s,marks=marks,
                                  chart=list(chart.items()),counts={d:n for d,(n,_) in models.items()}))
                     last=now
                 if now-checked>30 and min(abs(now-t-d) for d in CUTS)>5:
