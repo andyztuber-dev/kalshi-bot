@@ -69,7 +69,7 @@ def opening_scores(db,t,now):
 
 def ready(db,t,now):
     # Early publication only when the full normal cohort is already fixed.
-    if not t+4 <= now < t+60:
+    if not t <= now < t+60:
         return False
     if now >= t+35:
         return True
@@ -83,7 +83,7 @@ def ready(db,t,now):
         AND json_extract(a.data,'$.raw.xgb') IS NOT NULL
         AND json_extract(a.data,'$.raw.pressure') IS NOT NULL""",(t,now)).fetchone() is not None
 
-def open_call(db,now,clock=None):
+def open_call(db,now,clock=None,prepared=None):
     t=int(now//STEP)*STEP
     if not ready(db,t,now):return False
     if db.execute("SELECT 1 FROM hour_selector_calls WHERE t=?",(t,)).fetchone():return False
@@ -91,7 +91,7 @@ def open_call(db,now,clock=None):
     if opening is None:return False
     ref,scores=opening
     # Only results known at the opening, never the current or future close.
-    audit=paired_audit.summarize(db,t)
+    audit=(prepared if prepared is not None else paired_audit.summarize(db,t))
     history=audit["hourly_votes"]
     blocked=one_sided(audit)
     scores={k:v for k,v in scores.items() if k not in blocked or k=="v6"}
