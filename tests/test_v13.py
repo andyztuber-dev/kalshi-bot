@@ -67,3 +67,18 @@ class V13(unittest.TestCase):
             self.assertEqual(result['pairs']['v12'],[0,0,0])
             self.assertAlmostEqual(result['pnl'],100/101)
             db.close()
+
+    def test_transfer(self):
+        rows=[dict(t=i*900,made=i*900+182,ref=100,observed=99+2*(i%2),
+                   scores=dict.fromkeys(v.v12.POOL,.2+.6*(i%2)),final=99+2*(i%2),y=i%2)
+              for i in range(201)]
+        with patch.object(v.hp,'reader',return_value=sqlite3.connect(':memory:')),patch(
+                'backend.v5.delayed.records',return_value=rows[::-1]):
+            n,model=v.transfer(200*900)
+            self.assertEqual(n,200)
+            self.assertIsNotNone(model)
+            self.assertIsNone(model[2])
+        self.assertIsNone(v.shared(100,101,{}))
+        with patch.object(v,'fit',return_value=(120,'native')),patch.object(v,'transfer') as tr:
+            self.assertEqual(v.training(900),(120,'native',0))
+            tr.assert_not_called()

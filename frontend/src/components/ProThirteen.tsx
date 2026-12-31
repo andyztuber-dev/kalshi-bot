@@ -6,7 +6,7 @@ import ProView from './ProView'
 type Mark={selected?:string[];t:number;ref?:number;signal:number|null;p?:number;status:string;reason?:string;
   y:number|null;final?:number;price?:number;ms:number;votes?:Record<string,number>;
   factors?:Record<string,number|null>;deep?:Record<string,number[]>;leader?:string;cvd?:number;oi?:number;big?:number;liq?:number}
-type State={server:number;updated:number;n:number|null;venues:number;observed:number;history:Mark[];
+type State={source?:string|null;proCount?:number|null;server:number;updated:number;n:number|null;venues:number;observed:number;history:Mark[];
   hits:number;total:number;trades:number;pnl:number;pairs:Record<string,number[]>;hours:Record<string,number[]>}
 const pct=(v?:number)=>v==null?'—':(100*v).toFixed(1)+'%'
 const usd=(v?:number)=>v==null?'—':v.toLocaleString('en-US',{style:'currency',currency:'USD'})
@@ -74,7 +74,8 @@ function Signal(){
     <div className="pro-heading"><div><span className="pro-eyebrow"><Activity size={14}/> BTC/USD · GLOBAL INTELLIGENCE</span><h1>PRO V13 · 3 minutos</h1></div><span className={'pro-status '+(ok?'ready':'')}><i/>{ok?'Datos actualizados':'Conectando'}</span></div>
     <section className="pro-card" style={{display:'grid',gap:10}}>
       <div style={flex}><Live/><span>Chicago · Inicio {time(t)}</span><b style={{color:'#74e8ea'}}>Corte {time(t+180)}</b><span>Cierre {time(t+900)}</span></div>
-      <span>Bolsas {ok?s.venues:'—'}/6 · Observación {ok?mm(s.observed):'—'} / 15:00 · Entrenamiento {ok?s.n??'—':'—'} cierres · mínimo 120 válidos</span>
+      <span>Bolsas {ok?s.venues:'—'}/6 · Observación {ok?mm(s.observed):'—'} / 15:00 · V13 {ok?s.n??'—':'—'}/120 cierres propios</span>
+      <span>{ok && s.source==='V13'?'Modelo propio V13':('PRO 3 · '+(ok?s.proCount??'—':'—')+' cierres compatibles · '+(ok && s.source==='PRO 3'?'Modelo inicial activo':'Pendiente de validación'))}</span>
       <small>Predicción fija al minuto 3 para el cierre frente a la apertura. Media desde 65%, fuerte desde 80%, excepcional desde 90%. Se puede abstener por calidad o desacuerdo.</small>
     </section>
     <section className="pro-hero pro-card" aria-label="Señal V13">
