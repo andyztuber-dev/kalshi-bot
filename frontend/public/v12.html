@@ -22,7 +22,7 @@ dialog{width:min(94vw,600px);max-height:88vh;background:#10182b;color:white;bord
 <main><header><button data-go="about"><b>Ⅴ │ V12</b>　<small>GLOBAL INTELLIGENCE</small></button><small>EXPERIMENTAL</small></header>
 <div class="pair"><button data-go="price"><b style="color:orange">₿</b> Bitcoin　<span class="soft">BTC/USD</span></button><button data-go="time">15 min ›</button></div>
 <div id="notice" role="status">Conectando…</div>
-<div class="pair"><button data-go="price"><strong id="price">—</strong><b id="delta"></b><br><span id="live"></span> <small>Desde la apertura</small></button>
+<div class="pair"><button data-go="price"><strong id="price">—</strong><b id="delta"></b><br><span id="live"></span> <small>Desde la apertura</small><br><small id="feed">Conectando…</small></button>
 <button id="clock" data-go="time"><span><b id="timer">—</b><small>al cierre</small></span></button></div>
 <button id="plot" data-go="chart"><small id="opening" class="gold"></small><svg viewBox="0 0 640 175"></svg><div class="pair soft" id="axis"></div></button>
 <section class="stats"><button data-go="motors"><small>MOTORES</small><b id="motors">—</b></button><button data-go="venues"><small>BOLSAS</small><b id="venues">—</b></button><button data-go="flow"><small>COMPRAS</small><b id="flow">—</b></button></section>
@@ -89,10 +89,10 @@ function go(k){
  if(k==='history'||k==='compare')return historyView(k==='compare')
  if(k==='about'||k==='model')return show('V12 Global Intelligence','BTC/USD de Coinbase al cierre frente a la apertura. Un empate cuenta como BAJA.\n\nCada corte combina mercado, flujo, liquidez, motores ajustados, tendencia, distancia por volatilidad y reversión. Regresión logística con calibración temporal.\n\nMínimo 120 cierres válidos por horario y calibración positiva. Media desde 65%, fuerte desde 80%, excepcional desde 90%. Por debajo de 65% se abstiene. La confianza estimada no garantiza aciertos.\n\nLas decisiones se guardan una sola vez. Toca cada fila para ver sus datos.')
  if(!data)return show('Sin conexión','Esperando una muestra reciente.')
- const {market:s,ref,t,raw,chart}=data
+ const {ref,t,raw}=data, s=data.market, displayed=visibleQuote||marketView(), chart=displayed.chart
  if(k==='time')return show('Ventana de 15 minutos',date(t,true)+' – '+date(t+900)+' Chicago\n'+cuts.map(d=>'+'+mm(d)+' · '+date(t+d)+':'+mm(d).slice(-2)).join('\n'))
- if(k==='price')return show('Bitcoin · Coinbase','Apertura '+money(ref)+'\nÚltima operación '+money(s.price)+'\nLa dirección en vivo compara ambos precios. Se actualiza con el mercado y no cambia las señales guardadas.')
- if(k==='chart')return show('Precios observados',chart.slice().reverse().map(([ts,p])=>mm(ts-t)+' · '+money(p)).join('\n')||'Esperando operaciones')
+ if(k==='price')return show('Bitcoin · Coinbase','Apertura '+money(ref)+'\nÚltima operación '+money(displayed.price)+'\n'+displayed.source+(displayed.ts?' · '+new Date(displayed.ts*1000).toISOString().slice(11,23)+' UTC · demora estimada al recibir, sujeta a sincronización de relojes.':'')+'\nLa dirección en vivo compara ambos precios. Se actualiza con el mercado y no cambia las señales guardadas.')
+ if(k==='chart')return show('Precios observados',chart.slice().reverse().map(([ts,p])=>mm(Math.floor(ts-t))+' · '+money(p)).join('\n')||'Esperando operaciones')
  if(k==='motors')return show('Puntuaciones de apertura','El contador muestra los motores disponibles de nueve. Cada corte ajusta estos valores por tiempo, volatilidad y precio.\n\n'+scores(raw)+'\n\nCierres históricos y peso por motor (últimos 15 días)\n'+Object.entries(data.prior||{}).map(([k,v])=>k.toUpperCase()+' · '+v.n+' · ×'+v.weight.toFixed(3)).join('\n'))
  if(k==='venues')return show('Bolsas con datos válidos',venues(s)+'\n\nFuturos se muestran aparte de las seis bolsas al contado.')
  if(k==='flow')return show('Presión compradora',flow(s))
@@ -103,26 +103,77 @@ for(const d of cuts){
  b.onclick=()=>{const r=data?.marks[d];if(r)inspect(r,d);else show('Corte +'+mm(d),b.textContent+'\nCierres usados '+(data?.counts[d]??'—')+' · mínimo 120')}
  $('rows').append(b)
 }
-function render(){
- const now=Date.now()/1000+offset
- if(!data||performance.now()-stamp>5000||now>=data.t+900){
- data=null;$('notice').textContent='Esperando datos actualizados'
- for(const id of ['price','delta','live','timer','motors','venues','flow','opening','axis'])$(id).textContent='—'
- $('clock').style.background='';document.querySelector('svg').replaceChildren()
- cuts.forEach(d=>$('r'+d).textContent=mm(d)+' · Sin conexión');return
+// Public BTC-USD display only. Never write to the forecast snapshot.
+let socket,retry=500,reconnect,watchdog,queued=false,lastTrade=null,visibleQuote=null
+function redraw(){
+ if(queued)return
+ queued=true
+ requestAnimationFrame(()=>{queued=false;paintMarket()})
+}
+function quote(message){
+ if(!['match','last_match'].includes(message.type)||message.product_id!=='BTC-USD')return
+ const price=Number(message.price),ts=Date.parse(message.time)/1000,id=Number(message.trade_id)
+ if(!Number.isFinite(price)||price<=0||!Number.isFinite(ts)||!Number.isSafeInteger(id))return
+ if(lastTrade&&(id<=lastTrade.id||ts<lastTrade.ts))return
+ const age=Date.now()/1000+offset-ts
+ if(data&&(age>5||age< -2))return
+ lastTrade={ts,id,price,received:performance.now(),age:data?age:null}
+ retry=500
+ redraw()
+}
+function disconnect(){
+ clearTimeout(watchdog);clearTimeout(reconnect)
+ const ws=socket
+ socket=null
+ if(ws){ws.onclose=ws.onmessage=ws.onerror=ws.onopen=null;ws.close()}
+}
+function resume(){
+ disconnect()
+ function lost(){
+   disconnect()
+   reconnect=setTimeout(resume,retry)
+   retry=Math.min(15000,retry*2)
  }
- const {market:s,t,ref,raw,marks,chart}=data
- const left=Math.ceil(t+900-now),diff=s.price&&ref?s.price-ref:null
- $('timer').textContent=mm(left);$('clock').style.background='conic-gradient(#eac16e '+left/9+'%,#252c39 0)'
- $('notice').textContent=!ref?'Esperando apertura verificada':!s.price?'Precio desactualizado':s.venues<3?'Cobertura insuficiente':''
+ function arm(){clearTimeout(watchdog);watchdog=setTimeout(lost,6500)}
+ try{
+   const ws=socket=new WebSocket('wss://ws-feed.exchange.coinbase.com')
+   arm()
+   ws.onopen=()=>ws.send(JSON.stringify({type:'subscribe',product_ids:['BTC-USD'],channels:['matches','heartbeat']}))
+   ws.onmessage=event=>{
+     if(ws!==socket)return
+     let m
+     try{m=JSON.parse(event.data)}catch{return}
+     if(m.type==='error')return lost()
+     if(m.product_id!=='BTC-USD')return
+     if(m.type==='heartbeat')arm()
+     else quote(m)
+   }
+   ws.onclose=ws.onerror=lost
+ }catch{lost()}
+}
+function marketView(){
+ const {market:s,t}=data,now=Date.now()/1000+offset
+ const q=lastTrade
+ const cb=s.live?.Coinbase
+ const serverTrade=s.price&&cb?.age!=null&&cb.lag!=null?s.time-(cb.age+cb.lag)/1000:0
+ const direct=q&&q.ts+.002>=serverTrade&&q.ts>=t&&q.ts<t+900&&now-q.ts<5&&now-q.ts>=-2&&performance.now()-q.received<5000
+ if(!direct)return {price:s.price,chart:data.chart,source:'Servidor · Coinbase'}
+ // Keep completed seconds, plus the latest actual trade at fractional time.
+ const chart=data.chart.slice()
+ while(chart.length&&chart[chart.length-1][0]>=Math.floor(q.ts))chart.pop()
+ chart.push([q.ts,q.price])
+ const lag=q.age!=null&&q.age>=0?' · ≈'+Math.round(q.age*1000)+' ms':''
+ return {price:q.price,chart,source:'Coinbase directo'+lag,ts:q.ts}
+}
+function paintMarket(){
+ if(!data||performance.now()-stamp>5000||Date.now()/1000+offset>=data.t+900)return
+ const {t,ref}=data
+ const s=visibleQuote=marketView(),chart=s.chart,diff=s.price&&ref?s.price-ref:null
+ $('feed').textContent=s.price?s.source:'Sin precio reciente'
  $('price').textContent=money(s.price)
  $('delta').textContent=diff==null?'':(diff>0?'+':'')+money(diff)+'  ('+(100*diff/ref).toFixed(2)+'%)'
  $('live').textContent=diff==null?'—':diff===0?'IGUAL':side(diff>0)
  $('delta').className=$('live').className=diff>0?'up':diff<0?'down':'soft'
- $('motors').textContent=Object.keys(raw).length+'/9';$('venues').textContent=s.venues+'/6'
- $('flow').textContent=s.buyers==null?'—':Math.round(s.buyers)+'%'
- $('opening').textContent='Apertura '+money(ref)
- $('axis').innerHTML=[0,300,600,900].map(n=>'<span>'+date(t+n)+'</span>').join('')
  const values=chart.map(r=>r[1]);if(ref)values.push(ref)
  const lo=Math.min(...values),hi=Math.max(...values),y=p=>165-150*(p-lo)/Math.max(hi-lo,.01)
  const color=diff<0?'#ff806e':'#54efac'
@@ -137,6 +188,24 @@ function render(){
  }
  const path=chart.map(([ts,p],i)=>((!i||ts-chart[i-1][0]>5)?'M':'L')+(ts-t)*640/900+' '+y(p)).join(' ')
  document.querySelector('svg').innerHTML=fill+(ref?'<path d="M0 '+y(ref)+'h640" stroke="#edc77e" stroke-dasharray="6 5" fill="none"/>':'')+'<path d="'+path+'" stroke="'+(diff<0?'#ff806e':'#54efac')+'" stroke-width="3" fill="none"/>'
+}
+function render(){
+ const now=Date.now()/1000+offset
+ if(!data||performance.now()-stamp>5000||now>=data.t+900){
+ data=null;visibleQuote=null;$('feed').textContent='';$('notice').textContent='Esperando datos actualizados'
+ for(const id of ['price','delta','live','timer','motors','venues','flow','opening','axis'])$(id).textContent='—'
+ $('clock').style.background='';document.querySelector('svg').replaceChildren()
+ cuts.forEach(d=>$('r'+d).textContent=mm(d)+' · Sin conexión');return
+ }
+ const {market:s,t,ref,raw,marks}=data
+ const left=Math.ceil(t+900-now)
+ $('timer').textContent=mm(left);$('clock').style.background='conic-gradient(#eac16e '+left/9+'%,#252c39 0)'
+ $('notice').textContent=!ref?'Esperando apertura verificada':!marketView().price?'Precio desactualizado':s.venues<3?'Cobertura insuficiente':''
+ paintMarket()
+ $('motors').textContent=Object.keys(raw).length+'/9';$('venues').textContent=s.venues+'/6'
+ $('flow').textContent=s.buyers==null?'—':Math.round(s.buyers)+'%'
+ $('opening').textContent='Apertura '+money(ref)
+ $('axis').innerHTML=[0,300,600,900].map(n=>'<span>'+date(t+n)+'</span>').join('')
  for(const d of cuts){
  const r=marks[d],wait=Math.ceil(t+d-now)
  $('r'+d).innerHTML='<b>'+mm(d)+'</b>'+(r?.signal!=null?'<b class="'+(r.signal?'up':'down')+'">'+side(r.signal)+'</b><span class="pill '+(r.status==='Media'?'mid':'')+'">'+r.status+'</span><b>'+pct(Math.max(r.p,1-r.p))+'</b>':'<span style="flex:3">'+(r?.status??(wait>0?'En '+mm(wait):wait>=-2?'Evaluando…':'Sin captura'))+' ›</span>')
@@ -152,4 +221,10 @@ async function refresh(){
  render();setTimeout(refresh,1000)
 }
 setInterval(render,1000);refresh()
+if(typeof window!=='undefined'&&typeof WebSocket!=='undefined'){
+ window.addEventListener('pagehide',disconnect)
+ window.addEventListener('pageshow',e=>{if(e.persisted)resume()})
+ window.addEventListener('online',resume)
+ resume()
+}
 </script></html>
