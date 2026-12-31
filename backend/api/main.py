@@ -38,6 +38,8 @@ from backend.v5.v11_routes import router as pro_v11_router
 app.include_router(pro_v11_router)
 from backend.v5.lab import router as lab_router
 app.include_router(lab_router)
+from backend.v5.v12_routes import router as v12_router
+app.include_router(v12_router)
 from backend.v5.degen_private import router as dg_router
 app.include_router(dg_router)
 
