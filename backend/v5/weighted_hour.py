@@ -39,7 +39,7 @@ def select(scores,audit,hour):
     return key,{"hour":hour,"global_n":n,"hour_n":hn,"mode":("weighted_hour" if hn>=MIN_HOUR else "weighted_global") if ranks else "fallback_v6",
                 "weights":{"hour":.7,"recent20":.2,"recent4":.1},"ranks":ranks,"research_only":True}
 
-def open_call(db,now,clock=None):
+def open_call(db,now,clock=None,prepared=None):
     t=int(now//STEP)*STEP
     if not hour_selector.ready(db,t,now):return False
     if db.execute("SELECT 1 FROM weighted_hour_calls WHERE t=?",(t,)).fetchone():return False
@@ -47,7 +47,7 @@ def open_call(db,now,clock=None):
     if opening is None:return False
     ref,scores=opening
     # All accumulated matched settlements known before the current quarter.
-    audit=paired_audit.summarize(db,t,window_days=None)
+    audit=(prepared if prepared is not None else paired_audit.summarize(db,t,window_days=None))
     hour=datetime.fromtimestamp(t,ZoneInfo("America/Chicago")).strftime("%H")
     blocked=hour_selector.one_sided(audit)
     scores={k:v for k,v in scores.items() if k not in blocked or k=="v6"}
