@@ -44,8 +44,7 @@ function Sources({feeds,now}:{feeds:Report['external'];now:number}){
  {open&&<iframe title="Aplicación externa BTC 15m Predictor" sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer" src="https://adam01140114.github.io/btc-15m-predictor/"/>}
  </section>
 }
-export default function LabView(){
- const [mode,pick]=useState(5)
+export default function LabView({mode,pick}:{mode:number;pick:(m:number)=>void}){
  return <ProView research={mode===5?'a':mode===10?'b':'c'} onMode={m=>pick(m==='a'?5:m==='b'?10:13)}>
    <div id="research-more" style={{minWidth:0,overflowX:"auto"}}><LabExtras mode={mode} pick={pick}/></div>
  </ProView>
