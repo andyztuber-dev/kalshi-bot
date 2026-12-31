@@ -1,0 +1,90 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V9 + Externos</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#f7f4ee;background:#070b15;font:15px system-ui;--gold:#f4cf89;--muted:#adbcd3}
+main{max-width:820px;margin:auto;padding:18px 14px 60px}header,.pair,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:6px}
+header{color:var(--gold);font-size:21px;font-weight:700}small{color:var(--muted);font-size:12px;font-weight:400}button{color:inherit;background:none;border:none;font:inherit;cursor:pointer;padding:12px 6px;text-align:left;border-radius:10px}button:hover,button:focus-visible{outline:1px solid var(--gold)}
+nav{margin:18px 0}nav button{flex:1;text-align:center;background:#171f31;color:#cbdbf3}button[aria-pressed=true]{background:var(--gold);color:#111829;font-weight:bold}
+#card,dialog{background:radial-gradient(ellipse at top right,#15374a,#101827 70%);border:1px solid #344761;border-radius:20px;color:#fff;padding:18px}
+#card{display:block;width:100%}#signal{font-size:clamp(24px,6vw,43px);display:block;margin:13px 0}#timer{font-size:24px;color:var(--gold);font-variant-numeric:tabular-nums}
+.up{color:#62efba}.down{color:#ff8e81}h2{font-size:18px;margin:23px 0 9px}.row{width:100%;border-bottom:1px solid #263249;border-radius:0;font-size:14px}.row span{text-align:right}.muted,p{color:var(--muted);line-height:1.6;font-size:14px}p{white-space:pre-line}dialog{width:min(94vw,540px)}dialog::backdrop{background:#000b}#summary{width:100%;background:#121c31;padding:14px;margin-top:10px}#close{color:var(--gold)}
+</style>
+<main>
+<header>Ⅴ │ V9 + Externos <small>BTC/USD · 15 min</small></header>
+<nav id="cuts"></nav>
+<button id="card"><span class="pair"><small id="slot">Coinbase · Chicago</small><b id="timer">—</b></span><b id="signal">Conectando…</b><span id="info"></span></button>
+<button id="summary">Consultando cierres…</button>
+<h2>Fuentes externas</h2><small>Información independiente. No interviene en los votos de V9.</small>
+<div id="sources"></div>
+<h2>Historial reciente</h2><small>Chicago · apertura de la ventana / señal / resultado</small>
+<section id="history"></section>
+</main><dialog id="dialog"><div class="pair"><b id="heading"></b><button id="close">Cerrar ×</button></div><p id="content"></p></dialog>
+<script>
+const $=id=>document.getElementById(id),fmt=x=>x==null?'—':'$'+x.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
+const date=x=>new Date(x*1000).toLocaleString('es-ES',{timeZone:'America/Chicago',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})
+const clock=n=>[Math.floor(n/60),n%60].map(v=>String(v).padStart(2,'0')).join(':')
+const side=s=>s==null?'Sin señal':s?'↗ SUBE':'↘ BAJA'
+const result=r=>r.signal==null?'Sin voto':r.actual==null?'Pendiente':r.actual===r.signal?'Acierto':'Error'
+let m=13,data,received=0,last='',current
+function show(title,body){
+ $('heading').textContent=title;$('content').textContent=body;$('dialog').showModal()
+}
+$('close').onclick=()=>$('dialog').close()
+function inspect(r){
+ show('V9 · '+date(r.t)+' +'+r.m+' min',side(r.signal)+' · '+r.reason+'\nApertura '+fmt(r.ref)+'\nPrecio del corte '+fmt(r.price)+'\nCierre '+fmt(r.final)+'\nResultado · '+result(r)+'\n\nFuerza normalizada '+r.strength+'\nApoyo '+r.support+' de '+r.votes+' votos disponibles\nRetroceso '+(r.retreat?'Sí':'No')+'\nRegistro '+date(r.made)+' Chicago')
+}
+$('card').onclick=()=>current?inspect(current):show('V9 · '+m+' min','Solo emite una señal si la fuerza alcanza 1, no hay retroceso significativo, hay cuatro votos como mínimo y dos tercios apoyan la dirección. Los votos proceden del minuto 5. El reloj indica tiempo al cierre.')
+function row(id,left,right,fn){
+ const b=document.createElement('button'),s=document.createElement('span')
+ b.className='row';b.textContent=left;s.textContent=right;b.append(s);b.onclick=fn;$(id).append(b)
+}
+for(const d of [5,10,13]){
+ const b=document.createElement('button');b.textContent='V9-'+({5:'A',10:'B',13:'C'})[d]+' · '+d+' min'
+ b.onclick=()=>{m=d;last='';render()};$('cuts').append(b)
+}
+function render(){
+ Array.from($('cuts').children).forEach((b,i)=>b.setAttribute('aria-pressed',String(m===[5,10,13][i])))
+ const elapsed=(performance.now()-received)/1000
+ const now=(data?.server||0)+elapsed,t=Math.floor(now/900)*900
+ const live=data&&elapsed<15&&data.updated&&now-data.updated<35
+ const rows=(data?.rows||[]).filter(r=>r.m===m)
+ current=live?rows.find(r=>r.t===t):null
+ const left=Math.ceil(t+60*m-now)
+ $('slot').textContent=live?date(t)+' · Chicago · al cierre':'Esperando datos de V9'
+ $('timer').textContent=live?clock(Math.ceil(t+900-now)):'—'
+ $('signal').textContent=!live?'Sin datos recientes':current?side(current.signal):left>0?'Corte en '+clock(left):left> -55?'Evaluando…':'Sin captura'
+ $('signal').className=current?.signal==null?'':current.signal?'up':'down'
+ $('info').textContent=current?current.reason+' · '+current.support+'/'+current.votes+' votos · '+fmt(current.price)+' ›':'Señales fuertes · toca para ver los criterios'
+ const key=[m,t,data?.updated,live].join('-')
+ if(last===key)return
+ last=key
+ const a=data?.summary?.[m],n=a?a.closed-a.skipped:0
+ const total=rows.filter(r=>r.signal!=null&&r.actual!=null),wins=total.filter(r=>r.actual===r.signal).length
+ $('summary').textContent='Últimos '+rows.length+' cortes · '+wins+'/'+total.length+' aciertos '+(total.length?' · '+(100*wins/total.length).toFixed(1)+'%':'')+' ›'
+ $('summary').onclick=()=>show('Resumen · '+m+' min','Historial completo de V9\nCortes cerrados '+(a?.closed??'—')+'\nCon señal '+n+'\nSin señal '+(a?.skipped??'—')+'\nPendientes '+(a?.pending??'—')+'\n\nEl porcentaje del panel usa solo las señales cerradas de los cortes recientes.')
+ $('sources').replaceChildren()
+ for(const [k,label] of Object.entries({range:'BTC Forecaster',terry:'TerryCalls',degen:'DegenHedge'})){
+ const v=data?.external?.[k]
+ let value='Sin conexión',explain='Fuente no disponible'
+ if(v?.status==='key')value=explain='Requiere clave'
+ if(live&&v?.status==='ok'){
+ if(k==='degen'){value=v.hits+'/'+v.n+' aciertos';explain='Registro publicado por el proveedor hasta '+date(v.through)+' Chicago. No es una señal en vivo.'}
+ else if(v.end<=now)value=explain='Lectura vencida'
+ else if(k==='range'){value=fmt(v.low)+' – '+fmt(v.high);explain='Rango del 90% publicado para '+date(v.start)+' a '+date(v.end)+' Chicago. Puede diferir de la ventana de V9.'}
+ else {value=side(v.signal);explain='Pronóstico externo hasta '+date(v.end)+' Chicago.'}
+ }
+ row('sources',label,value+' ›',()=>show(label,value+'\n'+explain))
+ }
+ $('history').replaceChildren()
+ for(const r of rows)row('history',date(r.t),side(r.signal)+' · '+result(r)+' ›',()=>inspect(r))
+}
+async function load(){
+ try{
+ const res=await fetch('/api/lab/status',{cache:'no-store',signal:AbortSignal.timeout(7000)})
+ if(!res.ok)throw Error()
+ data=await res.json();received=performance.now();last=''
+ }catch{received=-1e6}
+ render();setTimeout(load,5000)
+}
+setInterval(render,1000);load()
+</script></html>
