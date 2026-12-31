@@ -218,7 +218,11 @@ def attempt(pool,weights,t,now):
     if not ref or len(scores)<3:
         return None,'Esperando motores de apertura'
     missing=sorted(CORE-scores.keys())
-    if now<t+LIMIT-.25 and missing:
+    # V8 cannot arrive before t+25. Keep it visible in the audit, but
+    # never block the 18s opening on it. Preserve the V9 science window.
+    if now<t+3 and not s:
+        return None,'Esperando análisis V9'
+    if now<t+LIMIT-.25 and set(missing)-{'v8'}:
         return None,f'{len(scores)} señales recibidas · esperando el resto'
     start=time.perf_counter()
     scores['global']=.5+.5*math.tanh(d['index']*3)
