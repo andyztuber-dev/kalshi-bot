@@ -10,12 +10,24 @@ const LabView = lazy(() => import('./components/LabView'))
 const GoldView = lazy(() => import('./components/GoldView'))
 const ProView = lazy(() => import('./components/ProView'))
 
-type View = 'V11' | 'V10' | 'G15' | 'G1748' | 'BTC' | 'ORO' | 'PRO' | 'TIMING' | 'advanced' | 'LAB' | 'NEXT'
+type View = 'V11' | 'V10' | 'G15' | 'G1748' | 'BTC' | 'ORO' | 'PRO' | 'PRO3' | 'PRO5' | 'LAB13' | 'LAB10' | 'advanced' | 'LAB' | 'NEXT'
+
+const primary = [['LAB13','V9 + Externos','13 min'],['PRO5','PRO','5 min'],['PRO3','PRO','3 min']] as const
+const remaining = [
+  ['NEXT','PRO 2:49'],['V11','PRO V11 Global'],['PRO','Panel PRO'],['BTC','BTC / USD'],
+  ['ORO','ORO / USD'],['G1748','V9 Global · 17:48'],['V10','PRO V10 Global'],['G15','V9 Global · 15m']
+] as const
 
 function App() {
   const [asset,setAsset]=useState<View>(() => {
     const tab = new URLSearchParams(location.search).get('asset')
-    return tab === 'v11' ? 'V11' : tab === 'v10' ? 'V10' : tab === 'g15' ? 'G15' : tab === 'g1748' ? 'G1748' : tab === 'next' ? 'NEXT' : tab === 'lab' ? 'LAB' : tab === 'timing' ? 'TIMING' : tab === 'oro' || tab === 'gold' ? 'ORO' : (tab === 'v5' || tab === 'pro') ? 'PRO' : tab === 'advanced' ? 'advanced' : 'BTC'
+    if (!tab) return 'LAB13'
+    if (tab==='timing') return 'PRO3'
+    if (tab==='gold') return 'ORO'
+    if (tab==='v5') return 'PRO'
+    if (tab==='advanced') return 'advanced'
+    if (tab==='lab' || tab==='lab10') return tab==='lab'?'LAB':'LAB10'
+    return [...primary,...remaining].find(([id])=>id.toLowerCase()===tab)?.[0] ?? 'BTC'
   })
   const disk=useQuery({queryKey:['storage'],refetchInterval:60000,queryFn:async()=>{
     const response=await fetch('/api/v5/storage',{cache:'no-store',signal:AbortSignal.timeout(8000)})
@@ -27,8 +39,7 @@ function App() {
   function selectTab(tab: View) {
     setAsset(tab)
     const url = new URL(location.href)
-    if (tab !== 'BTC') url.searchParams.set('asset',tab.toLowerCase())
-    else url.searchParams.delete('asset')
+    url.searchParams.set('asset',tab.toLowerCase())
     history.replaceState(null,'',url)
   }
   return (
@@ -37,10 +48,24 @@ function App() {
         Almacenamiento al {disk.data.percent} % · {(disk.data.free/1e6).toFixed(1)} MB disponibles. Amplía el disco de Railway para proteger el historial.
       </div>}
       <header style={{display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:8,padding:'12px 16px',borderBottom:'1px solid #263344',flexShrink:0}}>
-        <div className="flex flex-wrap gap-2 max-[480px]:gap-1 max-[480px]:text-xs">
-          {(['BTC','ORO','TIMING','PRO','V11','V10','G15','G1748','LAB','NEXT'] as const).map(a=><button key={a} aria-pressed={asset===a} onClick={()=>selectTab(a)}
-            className="py-2 px-3.5 max-[480px]:px-2" style={{background:asset===a?'#29456b':'#131e2e',color:'#e7edf6',border:'1px solid #40536b',borderRadius:6}}>{a==='V11'?'PRO V11 Global':a==='V10'?'PRO V10 Global':a==='G15'?'V9 Global · 15m':a==='G1748'?'V9 Global · 17:48':a==='NEXT'?'Pro 2:49':a==='LAB'?'V9 + Externos':a==='TIMING'?'Pro 3/5 min':a==='PRO'?'Panel Pro':a+' / USD'}</button>)}
-        </div>
+        <nav aria-label="Paneles" className="w-full min-w-0">
+          <div className="grid grid-cols-3 gap-2">
+            {primary.map(([id,label,delay],i)=>{
+              const active=asset===id
+              return <button key={id} aria-pressed={active} onClick={()=>selectTab(id)}
+                className="rounded-lg border px-1 py-2 text-sm font-semibold max-[480px]:text-xs"
+                style={{background:active?'#103735':'#131e2e',borderColor:active?'#47ddc0':'#40536b'}}>
+                <span style={{color:'#60e5ce'}}>{i+1} · </span>{label}
+                <span className="block text-xs font-normal" style={{color:'#c1cddd'}}>{delay}</span>
+              </button>
+            })}
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1">
+            {remaining.map(([id,label])=><button key={id} aria-pressed={asset===id} onClick={()=>selectTab(id)}
+              className="rounded-md border px-2 py-2 text-xs"
+              style={{background:asset===id?'#29456b':'#131e2e',borderColor:'#40536b'}}>{label}</button>)}
+          </div>
+        </nav>
         <div className="flex items-center gap-2 justify-between sm:gap-5 max-sm:w-full text-xs">
           <span style={{color:'#a0aec0'}}><span className="max-[380px]:hidden">Análisis predictivo · </span>Sin órdenes</span>
           {bitcoin && <button type="button" aria-pressed={advanced} onClick={()=>selectTab(advanced?'BTC':'advanced')}
@@ -50,7 +75,7 @@ function App() {
         </div>
       </header>
       {bitcoin?<BtcMarketView advanced={advanced}/>:
-        <Suspense fallback={<div style={{padding:20}}>Cargando panel…</div>}>{asset==='V11'?<ProEleven/>:asset==='V10'?<ProGlobal/>:asset==='G15'||asset==='G1748'?<GlobalBTC period={asset==='G15'?900:1068}/>:asset==='NEXT'?<NextCycle/>:asset==='LAB'?<LabView/>:asset==='ORO'?<GoldView/>:<ProView key={asset} timed={asset==='TIMING'}/>}</Suspense>}
+        <Suspense fallback={<div style={{padding:20}}>Cargando panel…</div>}>{asset==='V11'?<ProEleven/>:asset==='V10'?<ProGlobal/>:asset==='G15'||asset==='G1748'?<GlobalBTC period={asset==='G15'?900:1068}/>:asset==='NEXT'?<NextCycle/>:(asset==='LAB13'||asset==='LAB10'||asset==='LAB')?<LabView mode={asset==='LAB13'?13:asset==='LAB10'?10:5} pick={m=>selectTab(m===13?'LAB13':m===10?'LAB10':'LAB')}/>: asset==='ORO'?<GoldView/>:<ProView key={asset} timed={asset==='PRO3'||asset==='PRO5'} initialDelay={asset==='PRO5'?5:3} onDelay={m=>selectTab(m===5?'PRO5':'PRO3')}/>}</Suspense>}
     </div>
   )
 }
