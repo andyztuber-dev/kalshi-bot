@@ -63,3 +63,19 @@ class V10Tests(unittest.TestCase):
             a,_=v10.attempt(pool,{},self.t,self.t+17.8)
             self.assertEqual(a['signal'],1)
             self.assertIn('v8',a['missing'])
+
+    def test_ready_without_late_v8(self):
+        ready=dict.fromkeys(v10.CORE-{'v8'},.6)
+        with patch.object(v10,'market',return_value=((self.d,{}),None)) as market, patch.object(
+                v10,'sources',return_value=(100,ready)), patch.object(
+                v10,'run_parallel',return_value=({'v5':.2},1)):
+            self.assertIsNone(v10.attempt(None,{},self.t,self.t+.5)[0])
+            market.return_value=((self.d,{'diffusion':.6}),None)
+            result,_=v10.attempt(None,{},self.t,self.t+.6)
+            self.assertEqual(result['missing'],['v8'])
+            self.assertIn('diffusion',result['scores'])
+            ready.pop('v7')
+            self.assertIsNone(v10.attempt(None,{},self.t,self.t+4)[0])
+            ready['v7']=.6
+            market.return_value=((self.d,{}),None)
+            self.assertIsNotNone(v10.attempt(None,{},self.t,self.t+3)[0])
