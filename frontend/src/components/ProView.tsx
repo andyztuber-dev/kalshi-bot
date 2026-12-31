@@ -1,5 +1,5 @@
 import {useResearch,settings,labels as selectorNames,researchRows,ResearchCards,Pairs,type Mode} from './ProResearch'
-type ResearchProps={research?:Mode;onMode?:(mode:Mode)=>void;children?:React.ReactNode}
+type ResearchProps={intro?:React.ReactNode;research?:Mode;onMode?:(mode:Mode)=>void;children?:React.ReactNode}
 import MotorArchive,{type AuditStatus} from './MotorArchive'
 import HistoryPanel from './HistoryPanel'
 import MicrostructurePanel,{useMicrostructure} from './MicrostructurePanel'
@@ -129,7 +129,7 @@ export default function ProView({timed=false,initialDelay=3,onDelay,...props}:Re
   const [mode,choose]=useState(initialDelay)
   return <Forecast {...props} key={timed?mode:0} delay={timed?mode:0} choose={onDelay??choose}/>
 }
-function Forecast({delay,choose,research,onMode,children}:ResearchProps&{delay:number;choose:(v:number)=>void}){
+function Forecast({delay,choose,research,onMode,children,intro}:ResearchProps&{delay:number;choose:(v:number)=>void}){
   const exp=useResearch(research)
   const micro=useMicrostructure(!delay)
   const q=useQuery({queryKey:['coinbase-v5',delay],queryFn:()=>read(delay),refetchInterval:delay?3000:5000,retry:1})
@@ -272,6 +272,7 @@ function Forecast({delay,choose,research,onMode,children}:ResearchProps&{delay:n
   const flow=adaptive?.flow
   const buy=flow&&Number.isFinite(flow.imbalance)&&Math.abs(flow.imbalance)<=1?(1+flow.imbalance)/2:undefined
   return <main className="pro-shell"><div className="pro-wrap" style={research?{gridTemplateColumns:"minmax(0,1fr)"}:undefined}>
+    {intro}
     {!!delay&&<section className="pro-card" style={{display:'grid',gap:12}}>
       <div style={{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap'}}>
         <b>Observación inicial</b>
