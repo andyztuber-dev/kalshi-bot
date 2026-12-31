@@ -918,6 +918,12 @@ def start_scheduler():
         )
 
     if settings.BTC_MARKET_ENABLED:
+        # The 15s recovery job is relative to process startup, not the UTC quarter.
+        # get_hybrid uses a lock and the unique fixed ticker for idempotence.
+        from backend.api.btc_routes import get_hybrid
+        scheduler.add_job(get_hybrid, 'cron', minute='*/15', second=0, timezone='UTC',
+                          id='btc_fixed_opening', replace_existing=True,
+                          max_instances=1, coalesce=True, misfire_grace_time=2)
         for job, seconds, job_id in (
             (btc_live_forecast_job, 1, "btc_live_forecast"),
             (btc_audit_capture_job, 5, "btc_audit_capture"),
