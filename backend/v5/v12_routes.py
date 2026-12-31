@@ -114,3 +114,10 @@ def history(response:Response,offset:int=0):
         except (sqlite3.Error,ValueError,KeyError):
             logging.exception('V12 opening comparison')
     return rows
+
+# Export the independent panel routes together without changing either prefix.
+from .v13_routes import router as v13_router
+v12_router = router
+router = APIRouter()
+router.include_router(v12_router)
+router.include_router(v13_router)
