@@ -10,11 +10,13 @@ const LabView = lazy(() => import('./components/LabView'))
 const GoldView = lazy(() => import('./components/GoldView'))
 const ProView = lazy(() => import('./components/ProView'))
 
-type View = 'V9SOLO' | 'V12' | 'V11' | 'V10' | 'G15' | 'G1748' | 'BTC' | 'ORO' | 'PRO' | 'PRO3' | 'PRO5' | 'LAB13' | 'LAB10' | 'advanced' | 'LAB' | 'NEXT'
+const ProThirteen = lazy(() => import('./components/ProThirteen'))
+
+type View = 'V13' | 'V9SOLO' | 'V12' | 'V11' | 'V10' | 'G15' | 'G1748' | 'BTC' | 'ORO' | 'PRO' | 'PRO3' | 'PRO5' | 'LAB13' | 'LAB10' | 'advanced' | 'LAB' | 'NEXT'
 
 const primary = [['LAB13','V9 + Externos','13 min'],['PRO5','PRO','5 min'],['PRO3','PRO','3 min']] as const
 const remaining = [
-  ['V12','V12 Global Intelligence'],['V9SOLO','V9 + Externos · Solo'],['NEXT','PRO 2:49'],['V11','PRO V11 Global'],['PRO','Panel PRO'],['BTC','BTC / USD'],
+  ['V13','PRO V13 · 3 min'],['V12','V12 Global Intelligence'],['V9SOLO','V9 + Externos · Solo'],['NEXT','PRO 2:49'],['V11','PRO V11 Global'],['PRO','Panel PRO'],['BTC','BTC / USD'],
   ['ORO','ORO / USD'],['G1748','V9 Global · 17:48'],['V10','PRO V10 Global'],['G15','V9 Global · 15m']
 ] as const
 
@@ -75,7 +77,7 @@ function App() {
         </div>
       </header>
       {bitcoin?<BtcMarketView advanced={advanced}/>:
-        <Suspense fallback={<div style={{padding:20}}>Cargando panel…</div>}>{asset==='V9SOLO'?<iframe title="V9 + Externos · Solo" src="/dashboard/v9.html" style={{border:0,width:'100%',flex:1,minHeight:0}}/>:asset==='V12'?<iframe title="V12 Global Intelligence" src="/dashboard/v12.html" style={{border:0,width:'100%',flex:1,minHeight:0}}/>:asset==='V11'?<ProEleven/>:asset==='V10'?<ProGlobal/>:asset==='G15'||asset==='G1748'?<GlobalBTC period={asset==='G15'?900:1068}/>:asset==='NEXT'?<NextCycle/>:(asset==='LAB13'||asset==='LAB10'||asset==='LAB')?<LabView mode={asset==='LAB13'?13:asset==='LAB10'?10:5} pick={m=>selectTab(m===13?'LAB13':m===10?'LAB10':'LAB')}/>: asset==='ORO'?<GoldView/>:<ProView key={asset} timed={asset==='PRO3'||asset==='PRO5'} initialDelay={asset==='PRO5'?5:3} onDelay={m=>selectTab(m===5?'PRO5':'PRO3')}/>}</Suspense>}
+        <Suspense fallback={<div style={{padding:20}}>Cargando panel…</div>}>{asset==='V13'?<ProThirteen onDelay={m=>selectTab(m===5?'PRO5':'PRO3')}/>:asset==='V9SOLO'?<iframe title="V9 + Externos · Solo" src="/dashboard/v9.html" style={{border:0,width:'100%',flex:1,minHeight:0}}/>:asset==='V12'?<iframe title="V12 Global Intelligence" src="/dashboard/v12.html" style={{border:0,width:'100%',flex:1,minHeight:0}}/>:asset==='V11'?<ProEleven/>:asset==='V10'?<ProGlobal/>:asset==='G15'||asset==='G1748'?<GlobalBTC period={asset==='G15'?900:1068}/>:asset==='NEXT'?<NextCycle/>:(asset==='LAB13'||asset==='LAB10'||asset==='LAB')?<LabView mode={asset==='LAB13'?13:asset==='LAB10'?10:5} pick={m=>selectTab(m===13?'LAB13':m===10?'LAB10':'LAB')}/>: asset==='ORO'?<GoldView/>:<ProView key={asset} timed={asset==='PRO3'||asset==='PRO5'} initialDelay={asset==='PRO5'?5:3} onDelay={m=>selectTab(m===5?'PRO5':'PRO3')}/>}</Suspense>}
     </div>
   )
 }
