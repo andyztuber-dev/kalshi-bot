@@ -17,7 +17,7 @@ export default function ProEleven(){
   const r=await fetch('/api/pro-v11/status',{cache:'no-store',signal:AbortSignal.timeout(5000)})
   if(!r.ok)throw Error()
   return r.json()
- },retry:1,refetchInterval:q=>(q.state.data?.server??0)%900<22?750:2500})
+ },retry:1,refetchInterval:q=>{const m=(q.state.data?.server??0)%900;return m<22||m>900-4?300:2500}})
  const d=q.data
  if(!d||q.isError||d.offline)return <div className="p-6">PRO V11 Global · {q.isLoading?'Conectando…':'Esperando datos recientes del colector'}</div>
  const t=Math.floor(d.server/900)*900
