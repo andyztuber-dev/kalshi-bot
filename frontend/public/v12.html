@@ -1,0 +1,149 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V12 Global Intelligence</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#060914;color:#f7f5ef;font:15px system-ui;--gold:#edc77e;--soft:#aebbd5;--line:#30394b}
+main{max-width:820px;margin:auto;padding:14px clamp(12px,4vw,32px) 30px}
+button{border:0;background:none;color:inherit;font:inherit;cursor:pointer;text-align:left;padding:8px 0;min-height:42px;border-radius:7px}button:hover,button:focus-visible{background:#172338;outline:1px solid var(--gold)}
+header,nav,.pair,.stats,.line{display:flex;align-items:center;justify-content:space-between;gap:6px}
+header{border-bottom:1px solid var(--line);padding-bottom:10px;color:var(--gold)}header b{font-size:23px}small,.soft{font-size:12px;color:var(--soft)}header small,nav{letter-spacing:1.7px;font-size:10px}
+.gold,nav{color:var(--gold)}.up{color:#54efac}.down{color:#ff806e}
+#price{font-size:clamp(27px,7vw,58px);font-weight:650;letter-spacing:-1px;display:block}
+#clock{width:clamp(86px,22vw,153px);aspect-ratio:1;padding:3px;border-radius:50%;text-align:center}
+#clock span{display:grid;place-content:center;border-radius:50%;background:#080c18;height:100%;font-size:clamp(20px,5vw,34px)}
+#plot,svg{display:block;width:100%}.stats{background:linear-gradient(120deg,#1e263b,#101629);border:1px solid var(--line);padding:6px;border-radius:15px;margin:13px 0}
+.stats button{flex:1;text-align:center;font-size:19px}.stats small{display:block;letter-spacing:1px;font-size:10px}
+.line{width:100%;border-top:1px solid var(--line);border-radius:0;min-height:48px;font-size:clamp(12px,3.5vw,17px)}
+.line>*{flex:1;text-align:center}.line>*:first-child{text-align:left}.line>*:last-child{text-align:right}
+.pill{border-radius:18px;background:#ede9df;color:#171924;padding:4px;font-size:11px;font-weight:700}.mid{background:var(--gold)}
+nav{border-top:1px solid var(--line);margin-top:16px}nav button{flex:1;text-align:center}
+dialog{width:min(94vw,600px);max-height:88vh;background:#10182b;color:white;border:1px solid #656d81;border-radius:18px;padding:18px;overflow:auto}dialog::backdrop{background:#000a}dialog header{position:sticky;top:-18px;background:#10182b;z-index:1}p{line-height:1.6;white-space:pre-line}#body button{display:block;width:100%;border-bottom:1px solid var(--line)}#notice{color:var(--gold);font-size:13px}
+@media(max-width:430px){header small,nav{letter-spacing:1px;font-size:9px}header b{font-size:17px}.line .pill{font-size:10px}.line>*{min-width:0}}
+</style>
+<main><header><button data-go="about"><b>Ⅴ │ V12</b>　<small>GLOBAL INTELLIGENCE</small></button><small>EXPERIMENTAL</small></header>
+<div class="pair"><button data-go="price"><b style="color:orange">₿</b> Bitcoin　<span class="soft">BTC/USD</span></button><button data-go="time">15 min ›</button></div>
+<div id="notice" role="status">Conectando…</div>
+<div class="pair"><button data-go="price"><strong id="price">—</strong><b id="delta"></b><br><span id="live"></span> <small>Desde la apertura</small></button>
+<button id="clock" data-go="time"><span><b id="timer">—</b><small>al cierre</small></span></button></div>
+<button id="plot" data-go="chart"><small id="opening" class="gold"></small><svg viewBox="0 0 640 175"></svg><div class="pair soft" id="axis"></div></button>
+<section class="stats"><button data-go="motors"><small>MOTORES</small><b id="motors">—</b></button><button data-go="venues"><small>BOLSAS</small><b id="venues">—</b></button><button data-go="flow"><small>COMPRAS</small><b id="flow">—</b></button></section>
+<div class="pair"><button data-go="model" style="font-size:21px;font-weight:700">Señales de cierre ⌑</button><button data-go="history" class="soft">Historial ↗</button></div>
+<div class="line soft"><span>Minuto</span><span>Dirección</span><span>Intensidad</span><span>Prob. est.</span></div>
+<div id="rows"></div><nav><button data-go="about">V12</button><button data-go="compare">COMPARAR</button><button data-go="history">HISTORIAL</button></nav>
+<small>Hora de Chicago · Análisis sin órdenes · Probabilidades experimentales</small></main>
+<dialog id="detail"><header><strong id="title"></strong><button id="close" aria-label="Cerrar">Cerrar ×</button></header><div id="body"></div></dialog>
+<script>
+const $=id=>document.getElementById(id),cuts=[169,300,600,780],api='/api/pro-v12/',dlg=$('detail')
+let data,offset=0,stamp=0,screen=0
+const money=x=>x==null?'—':x.toLocaleString('en-US',{style:'currency',currency:'USD'})
+const pct=x=>x==null?'—':(x*100).toFixed(1)+'%'
+const mm=x=>[Math.floor(x/60),x%60].map(n=>String(n).padStart(2,'0')).join(':')
+const date=(x,full=false)=>new Date(x*1000).toLocaleString('es-ES',{timeZone:'America/Chicago',hour:'2-digit',minute:'2-digit',...(full?{day:'2-digit',month:'2-digit',year:'numeric'}:{})})
+const side=x=>x==null?'—':x?'↗ SUBE':'↘ BAJA'
+function show(title,body){
+ screen++;$('title').textContent=title;$('body').replaceChildren()
+ const p=document.createElement('p');p.textContent=body;$('body').append(p)
+ if(!dlg.open)dlg.showModal()
+ dlg.scrollTop=0
+}
+function link(label,fn){const b=document.createElement('button');b.textContent=label;b.onclick=fn;$('body').append(b)}
+$('close').onclick=()=>dlg.close()
+const scores=o=>Object.entries(o||{}).map(([k,v])=>k.toUpperCase()+'   '+pct(v)+' ↑').join('\n')||'Sin puntuaciones disponibles'
+const venues=s=>Object.entries(s?.live||{}).map(([k,v])=>(v.provider||k)+' · '+(v.ok?'activa':'sin datos válidos')+' · '+(v.age??'—')+' ms desde operación').join('\n')
+const flow=s=>s?'Últimos 60 s · volumen comprador agresivo '+(s.buyers?.toFixed(1)??'—')+'%\nVolumen '+s.volume.toFixed(3)+' BTC\nCVD '+s.cvd.toFixed(3)+' BTC\nFlujo neto ≥ 100 000 USD equivalentes '+s.big.toFixed(3)+' BTC\nLiquidaciones netas observadas '+s.liq.toFixed(3)+' BTC\nDesequilibrio del libro '+s.book.toFixed(3):'Sin datos'
+function inspect(r,d){
+ show('Corte +'+mm(d),r.status+' · '+side(r.signal)+'\nApertura '+money(r.ref)+' · Lectura '+money(r.market?.price)+'\nCierres para aprender '+(r.n??'—')+
+ (r.p!=null?'\nP(sube) '+pct(r.p)+' · P(baja o igual) '+pct(1-r.p):'')+
+ (r.final?'\nCierre '+money(r.final)+' · '+outcome(r):'')+
+ (r.made?'\nRegistro '+date(r.t,true)+' · retraso '+Math.round((r.made-r.t-d)*1000)+' ms':'')+
+ (r.x?'\n\nMercado / flujo / liquidez / motores / tendencia / distancia / reversión\n'+r.x.map(v=>v.toFixed(3)).join(' · '):''))
+ link('Motores del corte ›',()=>show('Estimaciones ajustadas',scores(r.votes)+'\n\nApertura\n'+scores(r.raw)))
+ if(r.market){link('Bolsas ›',()=>show('Fuentes del corte',venues(r.market)));link('Compras y liquidez ›',()=>show('Flujo',flow(r.market)))}
+ if(r.moves)link('Escalas ›',()=>show('Movimiento normalizado',Object.entries(r.moves).map(([k,v])=>k+' s   '+v.toFixed(3)).join('\n')))
+ link('Historial de este horario ›',()=>historyView(false,0,d))
+}
+const outcome=r=>r.signal==null?r.status:r.final==null?'Pendiente':Number(r.final>r.ref)===r.signal?'Acierto':'Error'
+async function historyView(compare,page=0,delay=0){
+ show(compare?'Comparar con V9':'Historial V12','Cargando…')
+ const token=screen
+ try{
+ const res=await fetch(api+'history?offset='+page,{cache:'no-store',signal:AbortSignal.timeout(8000)})
+ const all=await res.json()
+ if(token!==screen)return
+ const rows=all.filter(r=>!delay||r.d===delay)
+ const pairs=rows.filter(r=>r.signal!=null&&r.v9!=null&&r.final!=null)
+ const wins=k=>pairs.filter(r=>r[k]===Number(r.final>r.ref)).length
+ const summary=['Media','Fuerte','Excepcional'].map(k=>{const a=rows.filter(r=>r.status===k&&r.final!=null);return k+' · '+a.filter(r=>outcome(r)==='Acierto').length+'/'+a.length}).join('\n')
+ show(compare?'Comparar con V9':'Historial '+(delay?'+'+mm(delay):'V12'),!rows.length?'Sin registros en esta página':compare?'Solo señales comunes cerradas de esta página · '+pairs.length+'\nAciertos V12 '+wins('signal')+' · V9 '+wins('v9'):'Aciertos / cierres de esta página\n'+summary)
+ if(page)link('‹ Más recientes',()=>historyView(compare,page-80,delay))
+ for(const r of compare?pairs:rows)link(date(r.t,true)+' +'+mm(r.d)+' · '+side(r.signal)+' · '+outcome(r)+(compare?' · V9 '+side(r.v9):''),()=>inspect(r,r.d))
+ if(all.length===80)link('Anteriores ›',()=>historyView(compare,page+80,delay))
+ }catch{if(screen===token)show('Historial','No se pudo consultar. Intenta de nuevo.')}
+}
+function go(k){
+ if(k==='history'||k==='compare')return historyView(k==='compare')
+ if(k==='about'||k==='model')return show('V12 Global Intelligence','BTC/USD de Coinbase al cierre frente a la apertura. Un empate cuenta como BAJA.\n\nCada corte combina mercado, flujo, liquidez, motores ajustados, tendencia, distancia por volatilidad y reversión. Regresión logística con calibración temporal.\n\nMínimo 120 cierres válidos por horario y calibración positiva. Media desde 65%, fuerte desde 80%, excepcional desde 90%. Por debajo de 65% se abstiene. La confianza estimada no garantiza aciertos.\n\nLas decisiones se guardan una sola vez. Toca cada fila para ver sus datos.')
+ if(!data)return show('Sin conexión','Esperando una muestra reciente.')
+ const {market:s,ref,t,raw,chart}=data
+ if(k==='time')return show('Ventana de 15 minutos',date(t,true)+' – '+date(t+900)+' Chicago\n'+cuts.map(d=>'+'+mm(d)+' · '+date(t+d)+':'+mm(d).slice(-2)).join('\n'))
+ if(k==='price')return show('Bitcoin · Coinbase','Apertura '+money(ref)+'\nÚltima operación '+money(s.price)+'\nLa dirección en vivo compara ambos precios. Se actualiza con el mercado y no cambia las señales guardadas.')
+ if(k==='chart')return show('Precios observados',chart.slice().reverse().map(([ts,p])=>mm(ts-t)+' · '+money(p)).join('\n')||'Esperando operaciones')
+ if(k==='motors')return show('Puntuaciones de apertura','El contador muestra los motores disponibles de nueve. Cada corte ajusta estos valores por tiempo, volatilidad y precio.\n\n'+scores(raw))
+ if(k==='venues')return show('Bolsas con datos válidos',venues(s)+'\n\nFuturos se muestran aparte de las seis bolsas al contado.')
+ if(k==='flow')return show('Presión compradora',flow(s))
+}
+document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go))
+for(const d of cuts){
+ const b=document.createElement('button');b.id='r'+d;b.className='line'
+ b.onclick=()=>{const r=data?.marks[d];if(r)inspect(r,d);else show('Corte +'+mm(d),b.textContent+'\nCierres usados '+(data?.counts[d]??'—')+' · mínimo 120')}
+ $('rows').append(b)
+}
+function render(){
+ const now=Date.now()/1000+offset
+ if(!data||performance.now()-stamp>5000||now>=data.t+900){
+ data=null;$('notice').textContent='Esperando datos actualizados'
+ for(const id of ['price','delta','live','timer','motors','venues','flow','opening','axis'])$(id).textContent='—'
+ $('clock').style.background='';document.querySelector('svg').replaceChildren()
+ cuts.forEach(d=>$('r'+d).textContent=mm(d)+' · Sin conexión');return
+ }
+ const {market:s,t,ref,raw,marks,chart}=data
+ const left=Math.ceil(t+900-now),diff=s.price&&ref?s.price-ref:null
+ $('timer').textContent=mm(left);$('clock').style.background='conic-gradient(#eac16e '+left/9+'%,#252c39 0)'
+ $('notice').textContent=!ref?'Esperando apertura verificada':!s.price?'Precio desactualizado':s.venues<3?'Cobertura insuficiente':''
+ $('price').textContent=money(s.price)
+ $('delta').textContent=diff==null?'':(diff>0?'+':'')+money(diff)+'  ('+(100*diff/ref).toFixed(2)+'%)'
+ $('live').textContent=diff==null?'—':diff===0?'IGUAL':side(diff>0)
+ $('delta').className=$('live').className=diff>0?'up':diff<0?'down':'soft'
+ $('motors').textContent=Object.keys(raw).length+'/9';$('venues').textContent=s.venues+'/6'
+ $('flow').textContent=s.buyers==null?'—':Math.round(s.buyers)+'%'
+ $('opening').textContent='Apertura '+money(ref)
+ $('axis').innerHTML=[0,300,600,900].map(n=>'<span>'+date(t+n)+'</span>').join('')
+ const values=chart.map(r=>r[1]);if(ref)values.push(ref)
+ const lo=Math.min(...values),hi=Math.max(...values),y=p=>165-150*(p-lo)/Math.max(hi-lo,.01)
+ const color=diff<0?'#ff806e':'#54efac'
+ const x=ts=>(ts-t)*640/900
+ let fill='<defs><linearGradient id="wash" x2="0" y2="1"><stop stop-color="'+color+'" stop-opacity=".32"/><stop offset="1" stop-color="'+color+'" stop-opacity="0"/></linearGradient></defs>'
+ if(chart.length){
+   const [ts,p]=chart[chart.length-1]
+   fill+='<circle cx="'+x(ts)+'" cy="'+y(p)+'" r="5" fill="'+color+'"/>'
+   if(!chart.some(([a],i)=>i&&a-chart[i-1][0]>5)){
+     fill+='<polygon fill="url(#wash)" points="'+x(chart[0][0])+',175 '+chart.map(([a,b])=>x(a)+','+y(b)).join(' ')+' '+x(ts)+',175"/>'
+   }
+ }
+ const path=chart.map(([ts,p],i)=>((!i||ts-chart[i-1][0]>5)?'M':'L')+(ts-t)*640/900+' '+y(p)).join(' ')
+ document.querySelector('svg').innerHTML=fill+(ref?'<path d="M0 '+y(ref)+'h640" stroke="#edc77e" stroke-dasharray="6 5" fill="none"/>':'')+'<path d="'+path+'" stroke="'+(diff<0?'#ff806e':'#54efac')+'" stroke-width="3" fill="none"/>'
+ for(const d of cuts){
+ const r=marks[d],wait=Math.ceil(t+d-now)
+ $('r'+d).innerHTML='<b>'+mm(d)+'</b>'+(r?.signal!=null?'<b class="'+(r.signal?'up':'down')+'">'+side(r.signal)+'</b><span class="pill '+(r.status==='Media'?'mid':'')+'">'+r.status+'</span><b>'+pct(Math.max(r.p,1-r.p))+'</b>':'<span style="flex:3">'+(r?.status??(wait>0?'En '+mm(wait):wait>=-2?'Evaluando…':'Sin captura'))+' ›</span>')
+ }
+}
+async function refresh(){
+ try{
+ const start=Date.now(),res=await fetch(api+'status',{cache:'no-store',signal:AbortSignal.timeout(3500)})
+ const v=await res.json()
+ if(!res.ok||v.offline||v.server-v.updated>4||Date.now()-start>2500)throw Error()
+ offset=v.server-(Date.now()+start)/2000;stamp=performance.now();data=v
+ }catch{data=null}
+ render();setTimeout(refresh,1000)
+}
+setInterval(render,1000);refresh()
+</script></html>
