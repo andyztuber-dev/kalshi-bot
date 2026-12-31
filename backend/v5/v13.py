@@ -70,8 +70,56 @@ def fit(t):
     return len(samples),select(samples)
 
 
+def shared(ref,price,votes):
+    values=[votes[k] for k in v12.POOL if k in votes and
+            type(votes[k]) in (float,int) and 0<=votes[k]<=1]
+    if len(values)<4 or not all(type(p) in (int,float) and 0<p<1e12 for p in (ref,price)):
+        return None
+    return [math.tanh(1000*math.log(price/ref)),mean(values),
+            mean(int(p>=.5) for p in values)]
+
+
+def transfer(t):
+    from . import delayed
+    samples=[]
+    with closing(hp.reader(ROOT/'journal.sqlite3')) as db:
+        # PRO persists later, but adjust() uses only candles ending by +180.
+        # Never use selectors, later calls or the outcome as predictors.
+        for r in reversed(delayed.records(db,3,t,start=t-3000*900,end=t)):
+            if r['y'] is None or r['t']+900>t or not 180<=r['made']-r['t']<225:
+                continue
+            x=shared(r['ref'],r.get('observed'),r.get('scores') or {})
+            if x and 0<r['final']<1e12:
+                samples.append((x,r['y']))
+    n=len(samples)
+    hold=max(30,n//5)
+    if n-hold<v12.MIN:
+        return n,None
+    model=v12.fit(samples[:-hold])
+    if not model:
+        return n,None
+    base,cal=model
+    x,y=zip(*samples[-hold:])
+    p=cal.predict_proba(base.decision_function(x).reshape(-1,1))[:,1]
+    if min(y)==max(y) or not mean(float(a-b)**2 for a,b in zip(p,y))<.25:
+        return n,None
+    return n,(base,cal,None)
+
+
+def training(t):
+    n,model=fit(t)
+    if model is not None:
+        return n,model,0
+    try:
+        count,model=transfer(t)
+    except (sqlite3.Error,ValueError,TypeError,KeyError,AttributeError,ArithmeticError):
+        log.exception('V13 historical transfer unavailable')
+        count,model=0,None
+    return n,model,count
+
+
 async def prepare(t):
-    n,model=await asyncio.to_thread(fit,t)
+    n,model,count=await asyncio.to_thread(training,t)
     prior=await asyncio.to_thread(v12.historical,t)
     async with httpx.AsyncClient(timeout=5) as client:
         while time.time()<t+179:
@@ -82,7 +130,7 @@ async def prepare(t):
                     if len(bars)==61 and bars[-1][4]==src[0]:
                         sigma=math.sqrt(sum(math.log(b[4]/a[4])**2 for a,b in zip(bars,bars[1:]))/3600)
                         if sigma:
-                            return (*src,sigma,prior,n,model)
+                            return (*src,sigma,prior,n,model,count)
             except Exception:
                 log.exception('V13 opening')
             await asyncio.sleep(8)
@@ -115,7 +163,7 @@ def decide(t,s,tape,points,markets,prepared):
     row=dict(signal=None,status='Datos insuficientes',price=s.get('price'),venues=s.get('venues',0))
     if not prepared or not 0<cut-s['time']<=.35:
         return dict(row,reason='Falta apertura verificada o lectura reciente')
-    ref,raw,sigma,prior,n,model=prepared
+    ref,raw,sigma,prior,n,model=prepared[:6]
     row.update(ref=ref,n=n)
     tape=[p for p in tape if p[0]<cut]
     data=v12.features(s,ref,raw,sigma,tape,180,prior)
@@ -147,8 +195,15 @@ def decide(t,s,tape,points,markets,prepared):
             row['reason']='Calibración pendiente de validación'
         return row
     base,cal,cols=model
-    row['selected']=[k for j,k in enumerate(factors) if 7+j in cols]
-    x=[x[i] for i in cols]
+    row['source']='PRO 3' if cols is None else 'V13'
+    row['selected']=[]
+    if cols is None:
+        x=shared(ref,s['price'],data['votes'])
+        if not x:
+            return dict(row,status='Datos insuficientes')
+    else:
+        row['selected']=[k for j,k in enumerate(factors) if 7+j in cols]
+        x=[x[i] for i in cols]
     p=float(cal.predict_proba([[base.decision_function([x])[0]]])[0,1])
     status,signal=v12.classify(p)
     votes=list(data['votes'].values())
@@ -270,6 +325,9 @@ async def run():
                 if now-last>=3 and not 178<now-t<180:
                     state=report(db,now)
                     state.update(updated=now,t=t,n=prepared[4] if prepared else None,
+                                 proCount=prepared[6] if prepared else None,
+                                 source=('PRO 3' if prepared[5][2] is None else 'V13')
+                                        if prepared and prepared[5] else None,
                                  venues=previous['venues'],observed=min(900,len(points)//2))
                     tmp=CACHE.with_suffix('.tmp')
                     tmp.write_text(json.dumps(state,allow_nan=False))
