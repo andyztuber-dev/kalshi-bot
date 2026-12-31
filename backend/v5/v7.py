@@ -107,7 +107,7 @@ def select(scores, rows, t, context):
         weights=WEIGHTS,ranks=ranks,shadow=shadow,research_only=True)
 
 
-def open_call(db,now,clock=None):
+def open_call(db,now,clock=None,prepared=None):
     t = int(now//STEP)*STEP
     if not hour_selector.ready(db,t,now) or db.execute("SELECT 1 FROM v7_calls WHERE t=?",(t,)).fetchone():
         return False
@@ -127,7 +127,7 @@ def open_call(db,now,clock=None):
             a = json.loads(current[1])
             ctx = a.get("context",{})
             scores["flow"] = a.get("raw",{}).get("flow")
-    rows,_ = paired_audit.matched(db,t,None)
+    rows,_ = (prepared if prepared is not None else paired_audit.matched(db,t,None))
     key,p,evidence = select(scores,rows,t,ctx)
     # Paired prospective comparison. No hindsight optimization or live promotion.
     ranks=evidence["ranks"]
