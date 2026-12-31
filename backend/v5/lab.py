@@ -161,24 +161,59 @@ def stamp(s):
 def parse(key,d,now):
     if key=='degen':
         v=d['overall']
-        if d.get('stale') or v['signals']!=v['wins']+v['losses']:
+        if d.get('stale'): raise Expired()
+        if v['signals']!=v['wins']+v['losses']:
             raise ValueError()
         return dict(n=int(v['signals']),hits=int(v['wins']),through=stamp(d['data_through_utc']))
     if key=='range':
         f=next(x for x in d['forecasts'] if x['horizonMinutes']==15)
         start,end=stamp(f['forecastMadeUtc']),stamp(f['targetUtc'])
         low,high=float(f['range90']['low']),float(f['range90']['high'])
+        if end<=now: raise Expired()
         if not (start<=now<end and end-start==900 and 0<low<high<1e9):
             raise ValueError()
         return dict(low=low,high=high,start=start,end=end)
     row=next(x for x in d['markets'] if x['horizon']=='15m')
     end=stamp(row['window_end'])
-    if d.get('stale') or not end-900<=now<end:
+    if d.get('stale') or end<=now: raise Expired()
+    if not end-900<=now<end:
         raise ValueError()
     call=row.get('call')
     if call and not end-900<=stamp(call['at'])<=now:
         raise ValueError()
     return dict(signal={'up':1,'down':0}[call['side']] if call else None,end=end)
+
+
+class Expired(ValueError):
+    pass
+
+
+def failure(key,exc,now,attempt,interval):
+    delay=min(interval,5*2**min(attempt,6))
+    if isinstance(exc,httpx.HTTPStatusError):
+        code=exc.response.status_code
+        reason=f'HTTP {code}'
+        if code in (401,403,429):
+            delay=max(interval,60)
+        retry=exc.response.headers.get('retry-after','')
+        if retry.isdigit() and len(retry)<9:
+            delay=max(delay,int(retry))
+    elif isinstance(exc,Expired):
+        reason='Lectura vencida'
+    elif isinstance(exc,httpx.TimeoutException):
+        reason='Tiempo de espera agotado'
+    elif isinstance(exc,httpx.RequestError):
+        reason='Error de red'
+    else:
+        reason='Formato o intervalo inválido'
+    old=external.get(key,{})
+    valid=old.get('status')=='ok' and now<old.get('end',old.get('received',0)+600)
+    item=old.copy() if valid else dict(status='expired' if isinstance(exc,Expired) else 'offline')
+    item.update(received=old.get('received'),error=reason,retry=now+delay)
+    external[key]=item
+    log.warning('V9 external %s %s %s field=%s retry=%ss',key,reason,type(exc).__name__,
+                str(exc)[:48] if isinstance(exc,KeyError) else '-',delay)
+    return delay
 
 
 async def feed(key,url,interval):
@@ -189,15 +224,21 @@ async def feed(key,url,interval):
             external[key]=dict(status='key')
             return
         headers['X-API-Key']=token
+    attempt=0
     async with httpx.AsyncClient(timeout=9) as client:
         while True:
             try:
                 res=await client.get(url,headers=headers)
                 res.raise_for_status()
-                external[key]=dict(status='ok',**parse(key,res.json(),time.time()))
-            except Exception:
-                external[key]=dict(status='offline')
-            await asyncio.sleep(interval)
+                now=time.time()
+                reading=parse(key,res.json(),now)
+                external[key]=dict(status='ok',received=now,**reading)
+                delay=interval
+                attempt=0
+            except Exception as exc:
+                delay=failure(key,exc,time.time(),attempt,interval)
+                attempt+=1
+            await asyncio.sleep(delay)
 
 
 @router.on_event('startup')
