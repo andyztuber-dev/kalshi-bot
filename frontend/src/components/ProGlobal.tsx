@@ -17,7 +17,7 @@ export default function ProGlobal(){
   const r=await fetch('/api/pro-v10/status',{cache:'no-store',signal:AbortSignal.timeout(4000)})
   if(!r.ok)throw Error()
   return r.json()
- },refetchInterval:q=>{const m=(q.state.data?.server??0)%900;return m<20||m>898?300:2500},retry:1})
+ },refetchInterval:q=>{const m=(q.state.data?.server??0)%900;return m<22||m>900-4?300:2500},retry:1})
  const d=q.data
  if(!d||q.isError||d.offline)return <div className="p-6">PRO V10 Global · {q.isLoading?'Conectando…':'Sin datos recientes del proceso V10'}</div>
  const t=Math.floor(d.server/900)*900
@@ -32,7 +32,7 @@ export default function ProGlobal(){
  <h1 className="mt-3 text-2xl font-semibold">{clock(t)} – {clock(t+900)} · Chicago</h1>
  <div className="my-3 text-3xl font-bold" aria-live="polite">{row?.signal!=null?<Side v={row.signal}/>:row?.reason??waiting}</div>
  {row?.signal!=null?<div>Base Coinbase {row.ref} USD · {Object.keys(row.scores??{}).length} variantes · {row.venues}/6 bolsas al corte · {row.trained} ajustes aprendidos
- <div>Señal fija a +{(row.made-t).toFixed(3)} s · Procesamiento {row.ms} ms · {row.workers} procesos efectivos</div></div>:<p>Se requiere cobertura de las seis bolsas al corte. Plazo máximo de apertura de 18 segundos.</p>}
+ <div>Señal fija a +{(row.made-t).toFixed(3)} s · Procesamiento {row.ms} ms · {row.workers} procesos efectivos</div><div>V8 se publica desde +25 s y queda fuera del plazo de apertura de 18 s.</div></div>:<p>Se requiere cobertura de las seis bolsas al corte. Plazo máximo de apertura de 18 segundos.</p>}
  </section>
  <section className={card}>
  <div className="flex flex-wrap justify-between gap-2"><b>Mercado en vivo · {d.feeds.venues??'—'}/6</b><span>Coinbase {d.feeds.price??'—'} USD</span></div>

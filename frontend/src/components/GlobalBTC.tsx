@@ -4,7 +4,7 @@ import {labels} from './ProResearch'
 type Estimate={ai:number|null;diffusion:number;entropy:number;ratio:number;sigma:number;n:number}
 type Score={hits:number;n:number;base:number;brier:number|null}
 type Science={metrics:{diffusion:Score;ai:Score};minimum:number;n:number;ready:boolean}
-type Row={science?:Estimate;t:number;signal:number|null;actual:number|null;ref:number|null;final:number|null;reason?:string;ms:number;cvd?:number;large?:number;liquidations?:number;volume?:number;book?:number}
+type Row={science?:Estimate;t:number;made:number;signal:number|null;actual:number|null;ref:number|null;final:number|null;reason?:string;ms:number;cvd?:number;large?:number;liquidations?:number;volume?:number;book?:number}
 type Pair={n:number;hits:number;other:number}
 type Panel={science?:Science;rows:Row[];pairs:Record<string,Pair>;hits:number;n:number;issued:number;total:number}
 type Report={offline?:boolean;server:number;panels:Record<string,Panel>;samples:number;price:number|null;spread:number|null;oi:number|null;rate:number|null;venues:number;heatmap:number[][];live:Record<string,{provider?:string;issue?:string;bookAge?:number;ok:boolean;lag:number|null;age:number|null;dropped:number}>}
@@ -18,7 +18,7 @@ export default function GlobalBTC({period}:{period:number}){
   const r=await fetch('/api/global-btc/status',{cache:'no-store',signal:AbortSignal.timeout(5000)})
   if(!r.ok)throw Error()
   return r.json()
- },refetchInterval:2000,retry:1})
+ },refetchInterval:q=>{const m=(q.state.data?.server??0)%period;return m<22||m>period-4?300:2500},retry:1})
  const d=q.data
  if(!d||d.offline||q.isError)return <div className="p-5">V9 Global · {q.isLoading?'Conectando…':'Sin datos recientes del colector'}</div>
  const p=d.panels[period],t=Math.floor(d.server/period)*period
@@ -32,7 +32,7 @@ export default function GlobalBTC({period}:{period:number}){
  <h1 className="text-xl font-bold my-2">{period===900?'15 minutos · Apertura PRO':'17 min 48 s · Ciclo independiente'}</h1>
  <div>Chicago · {clock(t)} – {clock(t+period)} · Análisis previo de 17 min 48 s</div>
  <div className="my-3 text-2xl font-bold" style={{color:r?.signal===1?'#5eead4':r?.signal===0?'#fda4af':'#cbd5e1'}}>{r?.signal!=null?side(r.signal):r?.reason??(d.samples<1068?'Recopilando datos':'Esperando la próxima apertura')}</div>
- Coinbase USD {d.price??'—'} · {d.venues}/6 bolsas · {d.samples}/1068 muestras · Cálculo {r?.ms??'—'} ms
+ Coinbase USD {d.price??'—'} · {d.venues}/6 bolsas · {d.samples}/1068 muestras · Cálculo {r?.ms??'—'} ms {r?.signal!=null&&r.made!=null&&<span> · Señal fija a +{(r.made-t).toFixed(3)} s</span>}
  {r?.signal!=null&&<p className="mt-2">Volumen {r.volume} BTC · CVD {r.cvd} BTC · Flujo ≥ 100 mil USD o USDT {r.large} BTC · Desequilibrio {r.book} · Liquidaciones netas observadas {r.liquidations} BTC</p>}
  </section>
  <section className={box}>
