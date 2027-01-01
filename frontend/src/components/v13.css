@@ -21,3 +21,31 @@
 .v13 summary::marker{color:#edca7c}
 .v13 details[open]>summary{color:#f7d48c}
 .v13 .forecast13{margin-top:12px;padding:12px;border:1px solid #34516a;border-radius:12px;background:#091b2c;color:#f6d48a;font-variant-numeric:tabular-nums}
+.v13>div{max-width:1500px;padding-inline:clamp(8px,2vw,28px)}
+.v13 header{letter-spacing:.04em;font-size:15px}
+.v13 header b{font-size:clamp(18px,2vw,28px);color:white}
+.v13 section,.v13 .tile{background:linear-gradient(115deg,#0b1929,#05101d);border:1px solid #36546d;border-radius:13px;padding:14px;min-width:0}
+.v13 .tile{margin:0;padding:8px 13px;overflow-wrap:anywhere}
+.v13 .tile summary{list-style:none;color:#c2d6e9}
+.v13 .tile summary:after{content:'＋';float:right;margin-top:-24px;color:#aac4dd}
+.v13 .tile[open] summary:after{content:'−'}
+.v13 .tile strong{display:block;font-size:clamp(16px,1.45vw,24px);padding-right:16px}
+.v13 .tile small{display:block;font-weight:500}
+.v13 .duo,.v13 .trade13,.v13 aside,.v13 .grid13,.v13 .row13{display:grid;gap:10px;align-items:start}
+.v13 .duo{grid-template-columns:repeat(2,minmax(0,1fr))}
+.v13 .duo strong{font-size:clamp(19px,2.35vw,36px)}
+.v13 em{float:right;color:#ff8396;font-style:normal}
+.v13 .duo details+details{border-color:#3adce9}
+.v13 .duo details+details em{color:#54efff}
+.v13 .trade13{grid-template-columns:minmax(0,2.35fr) minmax(320px,1fr)}
+.v13 aside{gap:6px}
+.v13 aside .tile:first-child strong,.v13 aside .tile:nth-child(2) strong{font-size:clamp(23px,2vw,33px)}
+.v13 .grid13,.v13 .row13{grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr));margin:10px 0}
+.v13 button{background:#102237;border:1px solid #294861;border-radius:7px;margin:3px;padding:9px;font-size:13px;color:white;cursor:pointer}
+.v13 button[aria-pressed=true]{background:#4be8fc;color:#06121e}
+.v13 summary:hover,.v13 button:hover{color:#53eefe}
+.v13 h4{font-weight:700;margin:6px 0}
+.v13 svg text{font-family:system-ui}
+@media(max-width:960px){.v13 .trade13{grid-template-columns:minmax(0,1fr)}.v13 aside{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:740px){.v13 .duo,.v13 aside{grid-template-columns:minmax(0,1fr)}.v13 section{padding:9px}.v13 .duo strong{font-size:clamp(16px,5.1vw,23px)}.v13 .grid13{grid-template-columns:repeat(2,minmax(0,1fr))}.v13 .tile{padding:7px}.v13 .tile summary{font-size:13px}}
+.v13 .plot13{overflow-x:auto}.v13 .plot13 svg{min-width:560px;touch-action:pan-x pan-y!important}.v13 .plot13 g[role=button]{cursor:crosshair}.v13 .tile summary:focus-visible,.v13 button:focus-visible{outline:2px solid cyan}
