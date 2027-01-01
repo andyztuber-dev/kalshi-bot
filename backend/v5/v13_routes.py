@@ -88,6 +88,28 @@ def status(response:Response):
         pass
     from . import v13_research
     data.update(research=v13_research.model,block=v13_research.chain)
+    data.update(dynamic=v13_research.blue,lastRange=v13_research.purple)
+    try:
+        data['coverage']=v13_research.coverage(data.get('history',[]))
+    except Exception:
+        logging.exception('Range comparison unavailable')
     return dict(server=now,**data)
 
 
+
+@router.get('/bands')
+async def band_stream():
+    """Publish the shared one-second calculation without per-viewer simulations."""
+    from fastapi.responses import StreamingResponse
+    from . import v13_research
+
+    async def frames():
+        previous=None
+        while True:
+            payload=json.dumps([v13_research.blue,v13_research.purple],allow_nan=False)
+            if payload!=previous:
+                yield 'data: '+payload+'\n\n'
+                previous=payload
+            await asyncio.sleep(.1 if v13_research.blue else .5)
+    return StreamingResponse(frames(),media_type='text/event-stream',
+        headers={'Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no'})
