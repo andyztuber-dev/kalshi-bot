@@ -1,4 +1,4 @@
-"""Independent, in-memory V13 diagnostics. No access to decision journals."""
+"""Independent V13 diagnostics. No access to decision journals."""
 import asyncio
 import json
 import logging
@@ -86,6 +86,7 @@ async def blocks():
 async def research():
     global model
     job=asyncio.create_task(blocks())
+    bands=asyncio.create_task(ranges())
     try:
         while True:
             try:
@@ -99,4 +100,106 @@ async def research():
             await asyncio.sleep(2)
     finally:
         job.cancel()
-        await asyncio.gather(job,return_exceptions=True)
+        bands.cancel()
+        await asyncio.gather(job,bands,return_exceptions=True)
+
+# Display-only ranges. Never used by prepare(), decision() or the training journals.
+blue = None
+purple = None
+
+
+def dynamic(chart, now, tape):
+    t, market = chart['t'], chart['market']
+    if not t <= now < t+900 or not 0 <= now-chart['updated'] < 4:
+        return None
+    tape.update((ts, p) for ts, p in chart['chart'] if t <= ts <= now and p > 0)
+    for ts in list(tape):
+        if ts < now-301:
+            del tape[ts]
+    rows = sorted(tape.items())
+    if len(rows)<61 or now-rows[-1][0]>3 or market['venues']<3 or market['volume']<=0:
+        return None
+    stamps, prices = np.asarray(rows).T
+    dt = np.diff(stamps)
+    valid = dt == 1
+    if valid.sum()<60 or not np.all(valid[-5:]):
+        return None
+    changes = np.diff(np.log(prices))
+    sigma = float(np.std(changes[valid], ddof=1))
+    if not np.isfinite(sigma) or sigma<=0:
+        return None
+    # Exponentially decaying excitation of up/down events in observed seconds.
+    weights = np.exp(-(now-stamps[1:][valid])/8)
+    signs = np.sign(changes[valid])
+    hawkes = .55*signs.mean()+.45*(1-np.exp(-1/8))*np.dot(weights,signs)
+    flow = np.clip(market['cvd']/market['volume'], -1, 1)
+    book = np.clip(market['book'], -1, 1)
+    # Experimental bounded location adjustment, at most 1/4 terminal std dev.
+    tilt = .25*np.clip((hawkes+flow+book)/3, -1, 1)
+    # Common draws remove artificial jitter between consecutive recalculations.
+    draws = np.random.default_rng(int(t)).standard_normal(10000)
+    ends = prices[-1]*np.exp((draws+tilt)*sigma*np.sqrt(t+900-now))
+    low,high = np.quantile(ends,[.05,.95]).tolist()
+    if 0<low<high<1e9:
+        return dict(start=t,end=t+900,updated=now,low=low,high=high,
+                    venues=market['venues'],samples=int(valid.sum()),priceAt=int(stamps[-1]))
+
+
+def archive(forecast, band, now):
+    import sqlite3
+    from contextlib import closing
+    # Independent append-only store. Capture both ranges together, once per close.
+    with closing(sqlite3.connect(ROOT/'v13-bands.sqlite3',timeout=.5)) as db, db:
+        db.execute('CREATE TABLE IF NOT EXISTS purple(start INTEGER PRIMARY KEY, payload TEXT)')
+        db.execute('CREATE TABLE IF NOT EXISTS pairs(t INTEGER PRIMARY KEY, seen REAL, lo REAL, hi REAL, flo REAL, fhi REAL)')
+        if forecast and forecast.get('status')=='ok' and forecast['start']<=now<forecast['end']:
+            db.execute('INSERT OR IGNORE INTO purple VALUES(?,?)',
+                       (forecast['start'],json.dumps(forecast,allow_nan=False)))
+        if (band and forecast and forecast.get('status')=='ok' and not forecast.get('error')
+                and band['start']==forecast['start'] and band['end']==forecast['end']
+                and 0<=now-band['updated']<3 and now<band['end']):
+            db.execute('INSERT OR IGNORE INTO pairs VALUES(?,?,?,?,?,?)',
+                       (band['start'],now,band['low'],band['high'],forecast['low'],forecast['high']))
+        row=db.execute('SELECT payload FROM purple ORDER BY start DESC LIMIT 1').fetchone()
+        return json.loads(row[0]) if row else None
+
+
+def coverage(history):
+    import sqlite3
+    from contextlib import closing
+    path=ROOT/'v13-bands.sqlite3'
+    if not path.exists():
+        return
+    finals={r['t']:r['final'] for r in history if r.get('final') is not None}
+    with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=.1)) as db:
+        rows=list(db.execute('SELECT t,lo,hi,flo,fhi FROM pairs ORDER BY t DESC LIMIT 96'))
+    closed=[(finals[t],a,b,c,d) for t,a,b,c,d in rows if t in finals]
+    return dict(n=len(closed),blue=sum(a<=p<=b for p,a,b,c,d in closed),
+                purple=sum(c<=p<=d for p,a,b,c,d in closed))
+
+
+async def ranges():
+    from . import lab
+    global blue, purple
+    tape={}
+    last=None
+    while True:
+        now=time.time()
+        try:
+            chart=json.loads((ROOT/'pro-v12.json').read_text())
+            blue=await asyncio.to_thread(dynamic,chart,now,tape)
+        except (FileNotFoundError,ValueError,KeyError):
+            blue=None
+        except Exception:
+            blue=None
+            log.exception('V13 dynamic range')
+        forecast=lab.external.get('range')
+        key=(forecast.get('received') if forecast else None,
+             blue['start'] if blue else None, bool(forecast and forecast.get('error')))
+        if key!=last:
+            try:
+                purple=await asyncio.to_thread(archive,forecast,blue,time.time())
+                last=key
+            except Exception:
+                log.exception('V13 range archive')
+        await asyncio.sleep(max(.05,1+now-time.time()))
