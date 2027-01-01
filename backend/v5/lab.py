@@ -181,7 +181,11 @@ def parse(key,d,now):
     call=row.get('call')
     if call and not end-900<=stamp(call['at'])<=now:
         raise ValueError()
-    return dict(signal={'up':1,'down':0}[call['side']] if call else None,end=end)
+    chance=call.get('chance') if call else None
+    if type(chance) not in (int,float) or not 0<=chance<=1:
+        chance=None
+    return dict(signal={'up':1,'down':0}[call['side']] if call else None,end=end,
+                chance=chance,at=stamp(call['at']) if call else None)
 
 
 class Expired(ValueError):
@@ -235,6 +239,12 @@ async def feed(key,url,interval):
                 external[key]=dict(status='ok',received=now,**reading)
                 delay=interval
                 attempt=0
+                if key in ('range','terry'):
+                    try:
+                        from .v13_reference import record
+                        await asyncio.to_thread(record,key,reading,now)
+                    except Exception:
+                        log.exception('V13 reference recording')
             except Exception as exc:
                 delay=failure(key,exc,time.time(),attempt,interval)
                 attempt+=1
