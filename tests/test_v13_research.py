@@ -23,3 +23,36 @@ class Research(unittest.TestCase):
         block['id']='b'*64
         with self.assertRaises(ValueError):
             v.block_sample(block,tx,60)
+
+    def test_live_band(self):
+        market=dict(venues=6,volume=3,book=.1,cvd=1)
+        chart=dict(t=0,updated=898,chart=[[i,100+i%4] for i in range(820,899)],market=market)
+        tape={}
+        a=v.dynamic(chart,898,tape)
+        chart["chart"].append([899,103])
+        b=v.dynamic(chart,899,tape)
+        self.assertLess(a['low'],a['high'])
+        self.assertNotEqual(a['high'],b['high'])
+        self.assertIsNone(v.dynamic(chart,900,tape))
+        chart.update(t=900,updated=900,chart=[[900,102]])
+        self.assertIsNotNone(v.dynamic(chart,900,tape))
+        market['venues']=2
+        self.assertIsNone(v.dynamic(chart,900,tape))
+        market['venues']=6
+        self.assertIsNone(v.dynamic(chart,905,tape))
+        self.assertIsNone(v.dynamic(chart,900,{}))
+
+    def test_separate_history(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp, patch.object(v,'ROOT',Path(tmp)):
+            f=dict(start=900,end=1800,received=920,status='ok',low=80,high=120)
+            b=dict(start=900,end=1800,updated=981,low=95,high=105)
+            v.archive(dict(f,start=600,end=1500),b,982)
+            rows=[dict(t=900,final=110)]
+            self.assertEqual(v.coverage(rows)['n'],0)
+            v.archive(f,b,982)
+            v.archive(f,dict(b,high=115),983)
+            self.assertEqual(v.coverage(rows),dict(n=1,blue=0,purple=1))
+            self.assertEqual(v.archive(None,None,1900),f)
