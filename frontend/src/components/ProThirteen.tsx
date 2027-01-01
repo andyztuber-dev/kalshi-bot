@@ -1,10 +1,11 @@
+import {fetchBtcCandles,fetchLiveFeed} from '../api'
 import {useEffect,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import './v13.css'
 type Feed={status:string;received?:number;end:number;start?:number;low?:number;high?:number;signal?:number|null;at?:number;chance?:number;error?:string;early?:boolean}
 type Chart={t:number;ref?:number;updated:number;chart:number[][];market:{price?:number;rate?:number;oi?:number;heat:number[];cvd:number;book:number;liq:number;big:number;live:Record<string,{ok:boolean}>}}
 
-type Mark={source?:string;terry?:Feed;range?:Feed;selected?:string[];t:number;ref?:number;signal:number|null;p?:number;status:string;reason?:string;
+type Mark={pro?:number|null;v12?:number|null;source?:string;terry?:Feed;range?:Feed;selected?:string[];t:number;ref?:number;signal:number|null;p?:number;status:string;reason?:string;
   y:number|null;final?:number;price?:number;ms:number;votes?:Record<string,number>;
   factors?:Record<string,number|null>;deep?:Record<string,number[]>;leader?:string;cvd?:number;oi?:number;big?:number;liq?:number}
 type State={research?:{t:number;updated:number;n:number;up:number;down:number;prob?:number;band?:number[];ref?:number};block?:{updated:number;height:number;ts:number;hash:string;count:number;large:number;largest:number};trial?:{early:boolean;seen:number;checks:number;brier:number[]}[];marketView?:Chart;external?:{range?:Feed;terry?:Feed};source?:string|null;proCount?:number|null;server:number;updated:number;n:number|null;venues:number;observed:number;history:Mark[];
@@ -12,6 +13,7 @@ type State={research?:{t:number;updated:number;n:number;up:number;down:number;pr
 const pct=(v?:number)=>v==null?'—':(100*v).toFixed(1)+'%'
 const usd=(v?:number)=>v==null?'—':v.toLocaleString('en-US',{style:'currency',currency:'USD'})
 const time=(t:number)=>new Date(t*1000).toLocaleString('es-ES',{timeZone:'America/Chicago',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})
+const full=(x?:number)=>x==null||!Number.isFinite(x)?"—":time(x)+":"+String(Math.floor(x)%60).padStart(2,"0")
 const mm=(s:number)=>[Math.floor(s/60),Math.floor(s%60)].map(x=>String(x).padStart(2,'0')).join(':')
 const direction=(r:Mark)=>r.signal==null?r.status:r.signal?'SUBE':'BAJA'
 const names:Record<string,string>={lead:'Adelanto entre bolsas',absorb:'Absorción',cascade:'Liquidaciones en cadena',regime:'Régimen',ofi:'OFI',depth:'Profundidad',fleeting:'Órdenes fugaces',refill:'Reposición',oi:'Cambio de interés abierto',kalman:'Kalman',markov:'Markov bayesiano',entropy:'Entropía'}
@@ -48,7 +50,7 @@ function useTrade(){
 function Details({r}:{r:Mark}){
   return <div style={{display:'grid',gap:8,padding:'10px 0'}}>
     <span>Modelo · {r.source??'—'}</span>
-    {r.terry&&<span>TerryCalls · {r.terry.signal?'SUBE':'BAJA'} {pct(r.terry.chance)} · {r.terry.early?'antes del corte':'posterior al corte'} · recibido {time(r.terry.received!)}</span>}
+    {r.terry&&<span>TerryCalls · {r.terry.signal==null?'Sin señal':r.terry.signal?'SUBE':'BAJA'} {pct(r.terry.chance)} · {r.terry.early?'antes del corte':'posterior al corte'} · recibido {full(r.terry.received)}</span>}
     {r.range&&<span>BTC Forecaster · {usd(r.range.low)} – {usd(r.range.high)} · {r.range.early?'antes del corte':'posterior al corte'}</span>}
     <span>Apertura {usd(r.ref)} · Lectura {usd(r.price)} · Cierre {usd(r.final)} · Registro +{r.ms} ms</span>
     <span>{r.reason||r.status} · P(sube) {pct(r.p)}</span>
@@ -82,65 +84,112 @@ export default function ProThirteen(){
   const diff=price&&ref?price-ref:null
   const ext=ok?s.external:undefined
   const valid=(f?:Feed)=>f?.status==='ok'&&f.end===t+900?f:undefined
-  const range=valid(ext?.range),terry=valid(ext?.terry)
+  const range=ext?.range?.start===t?valid(ext.range):undefined,terry=valid(ext?.terry)
   const research=s?.research?.t===t&&now-s.research.updated<7?s.research:null
   const block=s?.block&&now-s.block.updated<135?s.block:null
-  const full=(x?:number)=>x==null?'—':time(x)+':'+String(Math.floor(x)%60).padStart(2,'0')
   const forecast=ext?.range
-  const points=(chart?.chart??[]).filter(([ts])=>ts>=t&&ts<t+900&&(!direct||ts<Math.floor(direct.ts)))
-  if(direct)points.push([direct.ts,direct.value])
-  const gaps=points.map(([ts],i)=>[points[i-1]?.[0]??t,ts]).filter(([a,b])=>b-a>5)
-  const [cursor,setCursor]=useState<number|null>(null)
-  const pick=cursor==null?undefined:points.find(([ts])=>Math.abs(ts-cursor)<2)
-  const levels:[string,number|undefined,string][]=[['Máx.',range?.high,'#55ecaa'],['Apertura',ref,'#ffdb84'],['Mín.',range?.low,'#ff907f']]
-  const values=[...points.map(a=>a[1]),...levels.map(a=>a[1]??0)].filter(v=>v>0)
+  const [period,change]=useState<'1m'|'5m'|'15m'>('1m')
+  const bars=useQuery({queryKey:['btc-candles',period,'1d'],queryFn:()=>fetchBtcCandles(period,'1d'),refetchInterval:10000,retry:1})
+  const feed=useQuery({queryKey:['btc-live-fallback'],queryFn:fetchLiveFeed,refetchInterval:2000,retry:false})
+  const live=feed.data
+  const target=[live?.market_fresh&&now-(live.market_observed_at??0)<15?live.market:null,live?.kalshi_target].find(x=>x?.ticker.startsWith('KXBTC15M-')&&Date.parse(x.open_time)===t*1000&&Date.parse(x.close_time)===(t+900)*1000&&x.floor_strike>0)
+  const strike=target?.floor_strike
+  const step=period==='1m'?60:period==='5m'?300:900
+  const start=t+900-step*15
+  const candles=(bars.data??[]).filter(b=>b.time>=start&&b.time<=now&&b.low>0&&b.high>=b.low).sort((a,b)=>a.time-b.time)
+  const [cursor,setCursor]=useState<number>()
+  const pick=candles.find(b=>b.time===cursor)
+  const [focus,select]=useState<string>()
+  const levels:[string,number|undefined,string][]=[['Máx. previsto',range?.high,'#d4a1ff'],['BTC',price,'#49ebff'],['Kalshi',strike,'#ffcb58'],['Apertura',ref,'#b6c9e5'],['Mín. previsto',range?.low,'#d4a1ff']]
+  const lines=levels.filter((l):l is [string,number,string]=>!!l[1]).sort((a,b)=>b[1]-a[1])
+  const values=[...candles.flatMap(b=>[b.low,b.high]),...lines.map(l=>l[1])]
   const lo=Math.min(...values),hi=Math.max(...values)
-  const y=(p:number)=>hi===lo?90:160-140*(p-lo)/Math.max(hi-lo,.01)
+  const y=(p:number)=>hi===lo?156:288-260*(p-lo)/Math.max(hi-lo,.01)
+  const x=(ts:number)=>14+((ts-start)/step+.5)*40
+  const maxVolume=Math.max(.0001,...candles.map(b=>b.volume||0))
+  let prev=-20
+  const tags=lines.map(([,p],i)=>prev=Math.min(310-(lines.length-i-1)*32,Math.max(prev+32,y(p))))
+  const clock=(ts?:number)=>ts==null?'—':full(ts).slice(-8)
+  const delta=(a?:number,b?:number)=>a==null||b==null?'—':(a>b?'+':'')+usd(a-b)
+  const hours=Array.from({length:24},(_,i)=>{
+    const h=String(i).padStart(2,'0'),[a,n]=s?.hours?.[h]??[0,0],p=n?a/n:0
+    const rank=n?(p+1.9208/n-1.96*Math.sqrt((p*(1-p)+.9604/n)/n))/(1+3.8416/n):0
+    return {h,a,n,p,rank,i}
+  })
+  const top=hours.filter(h=>h.n>=4).sort((a,b)=>b.rank-a.rank).slice(0,5)
   const votes=Object.values(current?.votes??{})
   const confidence=current?.signal==null||current.p==null?undefined:current.signal?current.p:1-current.p
   const hist=s?.history??[]
   const unavailable=(f?:Feed)=>!f?'Esperando datos':f.status==='key'?'Requiere clave':f.end<=now?'Vencida':f.error||'Otra ventana'
-  const info=(f?:Feed)=>f?<p>Última lectura {f.received?time(f.received):'—'} · {f.error?'Reintento · '+f.error:'Chicago'}</p>:null
+  const info=(f?:Feed)=>f?<p>Última lectura {full(f.received)} · {f.error?'Reintento · '+f.error:'Chicago'}</p>:null
+  const tile=(name:string,value:React.ReactNode,detail:React.ReactNode,color='#f1f6ff')=><details key={name} className="tile"><summary>{name}<strong style={{color}}>{value}</strong></summary><div>{detail}</div></details>
+  const hourCard=({h,a,n,p,i}:typeof hours[number])=>tile(h+':00 – '+String((i+1)%24).padStart(2,'0')+':00',n?<>{pct(p)} <small>{a}/{n}</small><progress value={p} max={1}/></>:'—',<>{n-a} fallos · {n} señales evaluadas{(['pro','v12'] as const).map(k=>{
+    const rows=hist.filter(r=>clock(r.t).slice(0,2)===h&&r.signal!=null&&r.y!=null&&r[k]!=null)
+    return <p key={k}>{k==='pro'?'PRO 3':'V12'} · {rows.filter(r=>r[k]===r.y).length}/{rows.length} · V13 {rows.filter(r=>r.signal===r.y).length}/{rows.length} en cortes comunes recientes</p>
+  })}</>,'#44efc0')
+  const up=votes.filter(v=>v>=.5).length
+  const active=lines.find(l=>l[0]===focus)
+  const paint=(ts:number)=>setCursor(ts)
   return <main className="v13"><div>
-    <header><h1>Ⅴ　PRO V13</h1><small>GLOBAL INTELLIGENCE</small></header>
-    <div className="pair"><b>₿　BTC / USD · 15 min</b><small>Chicago · {ok?'En línea':'Conectando'}</small></div>
-    <section className={'hero '+(current?.signal==null?'':current.signal?'up':'down')}>
-      <div><small>PREDICCIÓN FIJA · MINUTO 3</small>
-        <h2>{current?.signal==null?'':current.signal?'↗ ':'↘ '}{label}</h2>
-        <b>{confidence!=null?current?.status+' · '+pct(confidence):wait>0?'Corte en '+mm(Math.ceil(wait)):current?.reason}</b>
-        {confidence!=null&&<progress value={confidence} max={1}/>}
-        <p>Corte {time(t+180).slice(-5)} · Cierre {time(t+900).slice(-5)}</p>
-      </div>
-      <div className="ring" style={{background:'conic-gradient(#f6d48a '+(t+900-now)/9+'%,#2e4056 0)'}}><div>{mm(Math.ceil(t+900-now))}<small>al cierre</small></div></div>
+    <header className="pair"><b>₿　PRO V13　·　GLOBAL INTELLIGENCE</b><span>Chicago · {full(now)} · {ok?'En línea':'Reconectando'}</span></header>
+    <div className="duo">
+      {tile('CONTRATO V13 · 15 MIN',<>{clock(t)} → {clock(t+900)} <em>{mm(Math.ceil(t+900-now))}</em><small>Corte {clock(t+180)} · {wait>0?'en '+mm(Math.ceil(wait)):'al cierre'}</small></>,<>Cuenta atrás hasta el cierre · Hora de Chicago · {full(t)}</>)}
+      {tile('BTC FORECASTER · RANGO 90 %',<>{clock(forecast?.start)} → {clock(forecast?.end)} <em>{forecast?.end&&forecast.end>now?mm(Math.ceil(forecast.end-now)):'—'}</em><small>Última lectura {clock(forecast?.received)} · {range?'Misma ventana':unavailable(forecast)}</small></>,<>{full(forecast?.start)} → {full(forecast?.end)} · {usd(forecast?.low)} – {usd(forecast?.high)} {info(forecast)}</>,'#57edff')}
+    </div>
+    <div className="trade13">
+    <section><div className="pair"><h4>BTC/USD · Coinbase</h4><div>{(['1m','5m','15m'] as const).map(k=><button key={k} aria-pressed={period===k} onClick={()=>{change(k);setCursor(undefined)}}>{k}</button>)}</div></div>
+    <small>Velas y volumen en BTC · Chicago · {bars.isError?'Error de actualización':!candles.length?'Sin velas':now-candles[candles.length-1].time>step+60?'Lectura atrasada':'Última vela '+clock(candles[candles.length-1].time)}</small>
+    <div className="plot13"><svg viewBox="0 0 760 414" aria-label="Velas Coinbase en USD" style={{touchAction:'pan-y'}} onPointerMove={e=>{if(e.pointerType==='mouse'){const box=e.currentTarget.getBoundingClientRect();const pos=(e.clientX-box.left)*760/box.width;if(pos<614)paint(start+Math.floor((pos-14)/40)*step)}}}>
+      {[28,93,158,223,288,380].map(v=><path key={v} d={'M14 '+v+'H614'} stroke="#263d54"/>)}
+      {Array.from({length:6},(_,i)=><g key={i}><path d={'M'+(14+120*i)+' 12v368'} stroke="#20354b"/><text x={14+120*i} y="402" textAnchor={i?'middle':'start'} fill="#cfdeee" fontSize="15">{clock(start+i*3*step)}</text></g>)}
+      {candles.map(b=>{
+        const c=b.close>=b.open?'#23ddb0':'#ff667e',cx=x(b.time)
+        return <g key={b.time} fill={c} tabIndex={0} role="button" aria-label={clock(b.time)+' '+usd(b.close)} onFocus={()=>paint(b.time)} onClick={()=>paint(b.time)} onKeyDown={e=>{if(e.key==='Enter')paint(b.time)}}>
+        <rect x={cx-19} width="38" height="380" fill={pick===b?'#1a405a':'transparent'}/>
+        <path stroke={c} strokeWidth="2" d={'M'+cx+' '+y(b.high)+'V'+y(b.low)}/>
+        <rect x={cx-10} y={y(Math.max(b.open,b.close))} width="20" height={Math.max(2,Math.abs(y(b.open)-y(b.close)))}/>
+        <rect x={cx-10} y={380-55*(b.volume||0)/maxVolume} width="20" height={55*(b.volume||0)/maxVolume} opacity=".65"/></g>
+      })}
+      {lines.map(([name,p,c],i)=><g key={name} onClick={()=>select(name)} style={{cursor:'pointer'}}>
+        <path d={'M14 '+y(p)+'H603L620 '+tags[i]} stroke={c} strokeDasharray="5 4" fill="none" pointerEvents="none"/>
+        <rect x="618" y={tags[i]-15} width="142" height="30" rx="5" fill={c}/>
+        <text x="689" y={tags[i]-3} textAnchor="middle" fontSize="12" fontWeight="700">{name}</text><text x="689" y={tags[i]+11} textAnchor="middle" fontWeight="700" fontSize="14">{usd(p)}</text></g>)}
+    </svg></div>
+    <small aria-live="polite">{pick?<>{full(pick.time)} → {clock(pick.time+step)} · Apertura {usd(pick.open)} · Máx. {usd(pick.high)} · Mín. {usd(pick.low)} · {pick.time+step>now?'Parcial':'Cierre'} {usd(pick.close)} · Volumen {pick.volume?.toFixed(4)} BTC · Desde apertura V13 {delta(pick.close,ref)}</>:'Toca una vela para ver su hora, precios y volumen.'}</small>
+    <div>{lines.map(([name,p,c])=><button key={name} style={{color:c}} onClick={()=>select(name)}>{name} {usd(p)}</button>)}</div>
+    {active&&<p>{active[0]} · Distancia del BTC {delta(price,active[1])} · {clock(t)} → {clock(t+900)}</p>}
     </section>
-    <section>
-      <div className="pair"><div><small>Coinbase · {direct?'Directo':price?'Servidor':'Esperando precio'}</small><h3>{usd(price)}</h3></div>
-        <b className={diff==null?'':diff>=0?'up':'down'}>{diff!=null&&ref?(diff>=0?'+':'')+usd(diff)+' ('+(100*diff/ref).toFixed(2)+'%'+')':'—'}</b></div>
-      <svg viewBox="0 0 670 180" style={{touchAction:'pan-y'}} onPointerLeave={()=>setCursor(null)} onPointerMove={e=>{const box=e.currentTarget.getBoundingClientRect();setCursor(t+(e.clientX-box.left)*670/box.width*900/560)}} onPointerDown={e=>{const box=e.currentTarget.getBoundingClientRect();setCursor(t+(e.clientX-box.left)*670/box.width*900/560)}} role="img" aria-label="BTC/USD y límites vigentes de BTC Forecaster">
-        {range?.high&&range.low&&<rect width="560" y={y(range.high)} height={y(range.low)-y(range.high)} fill="#163951" opacity=".55"/>}
-        {[0,180,450,720,900].map(d=><line key={d} x1={560*d/900} x2={560*d/900} y2="180" stroke="#314963"/>)}
-        {values.length>0&&[hi,(lo+hi)/2,lo].slice(0,hi===lo?1:3).map(p=><text key={p} x="668" textAnchor="end" y={y(p)+5} fontSize="17" fill="#c2d9ed">{usd(p)}</text>)}
-        {gaps.map(([a,b])=><rect key={a} x={560*(a-t)/900} y="0" height="180" width={560*(b-a)/900} fill="#a1adc6" opacity=".18"/>)}
-        {levels.map(([k,p,c])=>p?<line key={k} x2="560" y1={y(p)} y2={y(p)} stroke={c} strokeDasharray="7 4" strokeWidth="2"/>:null)}
-        <path d={points.map(([ts,p],i)=>(!i||ts-points[i-1][0]>5?'M':'L')+((ts-t)*560/900)+' '+y(p)).join(' ')} fill="none" stroke="#45ccff" strokeWidth="2.5"/>
-        {points.slice(-1).map(([ts,p])=><circle key="last" cx={(ts-t)*560/900} cy={y(p)} r="4" fill="#45ccff"/>)}
-        {pick&&<circle cx={(pick[0]-t)*560/900} cy={y(pick[1])} r="6" stroke="white" fill="#0b91c8"/>}
-      </svg>
-      <div style={{position:'relative',width:'83.58%',height:24}}>{[0,180,450,900].map(d=><small key={d} style={{position:'absolute',fontSize:11,left:(d/9)+'%',transform:d?'translateX(-50%)':'none',whiteSpace:'nowrap'}}>{time(t+d).slice(-5)+(d===450?':30':'')}</small>)}</div>
-      <small>{pick?full(pick[0])+' · '+usd(pick[1]):'Toca la curva para ver hora y precio'}{gaps.length?' · Gris = sin lecturas':''}</small>
-      <div className="pair">{levels.map(([k,p,c])=><small key={k} style={{color:c}}>{k} {usd(p)}</small>)}</div>
-      <div className="forecast13"><b>BTC Forecaster · 90 %</b>　{range?'Vence en '+mm(Math.ceil(range.end-now)):unavailable(forecast)}
-        <p>Chicago · {full(forecast?.start)} → {full(forecast?.end)}</p>
-        <small>Última lectura válida {full(forecast?.received)} {forecast?.error?' · '+forecast.error:''}</small>
-        {range&&price!=null&&<p>{price>range.high!?'Por encima del rango':price<range.low!?'Por debajo del rango':'Dentro del rango'} · Amplitud {usd(range.high!-range.low!)}</p>}
-      </div>
+    <aside>
+    {tile('BTC/USD · Coinbase',<>{usd(price)} <small>USD · vs. Kalshi {delta(price,strike)}</small></>,<>{direct?'Directo':'Servidor'} · {full(direct?.ts??chart?.updated)} · Desde apertura {delta(price,ref)} {diff!=null&&ref?pct(diff/ref):''}</>)}
+    {tile('SEÑAL V13 · '+clock(t+180),label+(current?.signal!=null?' · '+current.status:''),current?<Details r={current}/>:<>Corte fijo al minuto 3</>,current?.signal==null?'#ffdb84':current.signal?'#44efc0':'#ff788e')}
+    {tile('Objetivo Kalshi',usd(strike),target?.ticker??'Sin objetivo confirmado para estos 15 minutos','#ffce61')}
+    {tile('Precio al corte · '+clock(t+180),usd(current?.price),<>Confianza {pct(confidence)} · {current?.reason??label}</>)}
+    {tile('Apertura · '+clock(t),usd(ref),<>Cierre {full(t+900)} · Coinbase</>)}
+    {tile('BTC Forecaster · 90 %',forecast?.low&&forecast.high?(range?'':unavailable(forecast)+' · ')+usd(forecast.low)+' – '+usd(forecast.high):'—',<>{range?'Amplitud '+usd(range.high!-range.low!)+' · '+(price==null?'Sin precio':price>range.high!?'Por encima':price<range.low!?'Por debajo':'Dentro del rango'):unavailable(forecast)} · Solo se dibuja si coincide el intervalo.</>,'#52eaff')}
+    </aside></div>
+    <section><h4>Mejores horarios · Chicago</h4><small>V13 · Mínimo 4 cierres · Orden por límite inferior de Wilson al 95 % · Aciertos / señales</small>
+    <div className="grid13">{top.length?top.map(hourCard):'Aún no hay horas con 4 señales evaluadas.'}</div>
+    <details><summary>Ver 24 horas · Comparar con PRO 3 y V12</summary><div className="grid13">{hours.map(hourCard)}</div></details></section>
+    <section><div className="grid13">
+    {tile('Bolsas', (ok?s.venues:'—')+'/6',Object.entries(market?.live??{}).map(([k,v])=><p key={k}>{k} {v.ok?'✓':'—'}</p>))}
+    {tile('Motores · '+votes.length+'/9',votes.length?up+' SUBE · '+(votes.length-up)+' BAJA':'Sin votos',current?<Details r={current}/>:label)}
+    {tile('Aprendizaje',(s?.n??'—')+'/120 cortes',<>{s?.source} · {s?.proCount??'—'} compatibles PRO 3<progress max={120} value={s?.n??0}/></>)}</div>
       <details><summary>Bolsas {ok?s.venues:'—'}/6　 Motores {votes.length||'—'}/9　 A favor {votes.length&&current?.signal!=null?votes.filter(p=>Number(p>=.5)===current.signal).length+'/'+votes.length:'—'}</summary>
         {market&&<p>{Object.entries(market.live).map(([k,v])=>k+(v.ok?' ✓':' —')).join(' · ')}</p>}
         {current?<Details r={current}/>:<p>Los votos se fijan al minuto 3.</p>}
       </details>
+      <h4>Flujo, liquidez y derivados · {clock(chart?.updated)}</h4>
+      {market?<div className="grid13">
+      {tile('CVD',market.cvd?.toFixed(3)+' BTC','Diferencia acumulada entre compras y ventas agresivas.')}
+      {tile('Libro',market.book?.toFixed(3),'Desequilibrio de órdenes pendientes.')}
+      {tile('Grandes operaciones',market.big?.toFixed(3)+' BTC','Volumen neto de operaciones grandes.')}
+      {tile('Liquidaciones',market.liq?.toFixed(3)+' BTC','Liquidaciones netas en BTC.')}
+      {tile('Interés abierto',market.oi==null?'—':market.oi.toLocaleString('en-US')+' BTC','Bybit · Posiciones abiertas.')}
+      {tile('Financiación',market.rate==null?'—':(100*market.rate).toFixed(5)+'%','Tasa de financiación de Bybit.')}
+      </div>:<p>Esperando lecturas recientes</p>}
       {market&&<details><summary>Flujo, liquidez y derivados</summary><p>CVD {market.cvd?.toFixed(3)} BTC · Libro {market.book?.toFixed(3)} · Grandes operaciones {market.big?.toFixed(3)} BTC · Liquidaciones {market.liq?.toFixed(3)} BTC</p>
         <p>Bybit · Interés abierto {market.oi??'—'} · Financiación {market.rate==null?'—':(100*market.rate).toFixed(5)+'%'}</p>
-        <p>Liquidez por zona · {market.heat.join(' / ')}</p></details>}
+        <p>Liquidez por zona · {market.heat?.join(' / ')}</p></details>}
     </section>
     <section><h4>Análisis experimental · Sin voto</h4>
       <details open><summary>Hawkes · {research?'↑ '+research.up.toFixed(3)+' / ↓ '+research.down.toFixed(3)+' eventos/s':'Esperando 60 s continuos'}</summary>
@@ -155,10 +204,10 @@ export default function ProThirteen(){
         <p>Muestra de hasta 24 transacciones confirmadas por bloque observado, excluida la recompensa. Incluye cambio y no identifica propietarios ni dirección de mercado.</p></details>
     </section>
     <section><h4>Inteligencia externa</h4><small>Solo referencia · Sin voto en V13</small>
-      <details><summary>BTC Forecaster　{range?usd(range.low)+' – '+usd(range.high):unavailable(ext?.range)} {range?.error?'· Última válida':''}</summary>
+      <details open><summary>BTC Forecaster　{range?usd(range.low)+' – '+usd(range.high):unavailable(ext?.range)} {range?.error?'· Última válida':''}</summary>
         <p>Rango estimado del 90 % · Solo se dibuja si coincide con la ventana actual. No indica dirección.</p>{info(ext?.range)}</details>
-      <details><summary>TerryCalls　{!terry?unavailable(ext?.terry):terry.signal==null?'Sin señal':(terry.signal?'↗ SUBE ':'↘ BAJA ')+pct(terry.chance)} {terry?.error?'· Última válida':''}</summary>
-        <p>Polymarket · Confianza al emitir la señal {terry?.at?time(terry.at):'—'}. Puede usar otra referencia de cierre.</p>{info(ext?.terry)}</details>
+      <details open><summary>TerryCalls　{!terry?unavailable(ext?.terry):terry.signal==null?'Sin señal':(terry.signal?'↗ SUBE ':'↘ BAJA ')+pct(terry.chance)} {terry?.error?'· Última válida':''}</summary>
+        <p>Polymarket · Confianza al emitir la señal {terry?.at?full(terry.at):'—'}. Puede usar otra referencia de cierre.</p>{info(ext?.terry)}</details>
       <details><summary>Comparar con V13 · últimos 96 cortes</summary>
         {[true,false].map(early=>{
           const rows=hist.filter(r=>r.terry?.early===early&&r.signal!=null&&r.y!=null)
@@ -171,11 +220,11 @@ export default function ProThirteen(){
         <small>Primera lectura válida por fuente desde la activación. 0/0 significa sin muestra.</small>
       </details>
     </section>
-    {s&&<section><h4>Historial V13</h4><small>{s.hits}/{s.total} aciertos acumulados · Hora del corte</small>
-      {hist.slice(0,3).map(r=><details key={r.t}><summary>{time(r.t+180)}　{direction(r)}　{r.signal==null?'':r.status+' · '+(r.y==null?'Pendiente':r.signal===r.y?'Acierto':'Fallo')}</summary><Details r={r}/></details>)}
-      <details><summary>Ver últimos {hist.length} cortes</summary>{hist.map(r=><details key={r.t}><summary>{time(r.t+180)} · {direction(r)} · {r.signal==null?'Sin voto':r.y==null?'Pendiente':r.signal===r.y?'Acierto':'Fallo'}</summary><Details r={r}/></details>)}</details>
+    {s&&<section><h4>Historial V13 · Chicago · USD</h4><small>{s.hits}/{s.total} aciertos acumulados · Hora del corte</small>
+      {hist.slice(0,3).map(r=><details key={r.t}><summary><span className="row13"><span>Corte {full(r.t+180)}</span><span>Cierre {clock(r.t+900)}</span><b>{direction(r)}</b><span>Al corte {usd(r.price)}</span><span>Final {usd(r.final)}</span></span>　{r.signal==null?'':r.status+' · '+(r.y==null?'Pendiente':r.signal===r.y?'Acierto':'Fallo')}</summary><Details r={r}/></details>)}
+      <details><summary>Ver últimos {hist.length} cortes</summary>{hist.map(r=><details key={r.t}><summary>{full(r.t+180)} · {direction(r)} · {r.signal==null?'Sin voto':r.y==null?'Pendiente':r.signal===r.y?'Acierto':'Fallo'}</summary><Details r={r}/></details>)}</details>
       <details><summary>Aprendizaje · {s.source??'Preparando'} · {s.n??'—'}/120 propios</summary><p>Observación {mm(s.observed)} · PRO 3 {s.proCount??'—'} compatibles. Media desde 65 %, fuerte desde 80 %, excepcional desde 90 %. Puede abstenerse.</p></details>
-      <details><summary>Comparación · PRO 3 y V12 · resultados por hora</summary>
+      <details open><summary>Comparación · PRO 3 y V12 · resultados por hora</summary>
         {Object.entries(s.pairs).map(([k,[n,a,b]])=><p key={k}>{k==='pro'?'PRO 3 · 70/20/10':'V12 · 02:49'} · {n} cierres comunes · V13 {a} aciertos · referencia {b}</p>)}
         <div style={flex}>{Object.entries(s.hours).map(([h,[a,n]])=><span key={h}>{h} h · {a}/{n} · {pct(a/n)}</span>)}</div>
         <p>Simulación BTC · {s.trades} entradas · {s.trades?usd(s.pnl):'—'} acumulados. Exposición de 100 USD por señal, larga o corta hasta el cierre, con una operación de mercado observada en los 5 s posteriores. Sin comisiones ni deslizamiento. No representa resultados de Kalshi.</p>
