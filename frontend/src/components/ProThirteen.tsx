@@ -1,5 +1,5 @@
-import {fetchBtcCandles,fetchLiveFeed} from '../api'
-import {useEffect,useState} from 'react'
+import {BTC_STREAM_URL,type LiveFeed,fetchBtcMarket,fetchBtcCandles,fetchLiveFeed} from '../api'
+import {useEffect,useState,useRef} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import './v13.css'
 type Feed={status:string;received?:number;end:number;start?:number;low?:number;high?:number;signal?:number|null;at?:number;chance?:number;error?:string;early?:boolean}
@@ -11,17 +11,61 @@ type Mark={pro?:number|null;v12?:number|null;source?:string;terry?:Feed;range?:F
 type State={research?:{t:number;updated:number;n:number;up:number;down:number;prob?:number;band?:number[];ref?:number};block?:{updated:number;height:number;ts:number;hash:string;count:number;large:number;largest:number};trial?:{early:boolean;seen:number;checks:number;brier:number[]}[];marketView?:Chart;external?:{range?:Feed;terry?:Feed};source?:string|null;proCount?:number|null;server:number;updated:number;n:number|null;venues:number;observed:number;history:Mark[];
   hits:number;total:number;trades:number;pnl:number;pairs:Record<string,number[]>;hours:Record<string,number[]>}
 const pct=(v?:number)=>v==null?'—':(100*v).toFixed(1)+'%'
-const usd=(v?:number)=>v==null?'—':v.toLocaleString('en-US',{style:'currency',currency:'USD'})
-const time=(t:number)=>new Date(t*1000).toLocaleString('es-ES',{timeZone:'America/Chicago',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})
+// Reuse formatters across all ticks, candles and historical rows.
+const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'})
+const usd=(v?:number)=>v==null?'—':dollars.format(v)
+const chicago=new Intl.DateTimeFormat('es-ES',{timeZone:'America/Chicago',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})
+const time=(t:number)=>chicago.format(t*1000)
 const full=(x?:number)=>x==null||!Number.isFinite(x)?"—":time(x)+":"+String(Math.floor(x)%60).padStart(2,"0")
 const mm=(s:number)=>[Math.floor(s/60),Math.floor(s%60)].map(x=>String(x).padStart(2,'0')).join(':')
 const direction=(r:Mark)=>r.signal==null?r.status:r.signal?'SUBE':'BAJA'
 const names:Record<string,string>={lead:'Adelanto entre bolsas',absorb:'Absorción',cascade:'Liquidaciones en cadena',regime:'Régimen',ofi:'OFI',depth:'Profundidad',fleeting:'Órdenes fugaces',refill:'Reposición',oi:'Cambio de interés abierto',kalman:'Kalman',markov:'Markov bayesiano',entropy:'Entropía'}
 const flex={display:'flex',flexWrap:'wrap' as const,gap:14,alignItems:'center'}
+// One push connection per mounted panel. Keep REST available on blocked or stalled streams.
+function useMarketPush(){
+  const [frame,setFrame]=useState<LiveFeed>()
+  useEffect(()=>{
+    if(typeof EventSource==='undefined')return
+    let source:EventSource|undefined, watchdog=0,retry=0,delay=500,last=0
+    function reconnect(){
+      source?.close()
+      source=undefined
+      clearTimeout(watchdog)
+      clearTimeout(retry)
+      retry=window.setTimeout(connect,delay)
+      delay=Math.min(10000,delay*2)
+    }
+    function arm(){
+      clearTimeout(watchdog)
+      watchdog=window.setTimeout(reconnect,3500)
+    }
+    function connect(){
+      let stream:EventSource
+      try{stream=source=new EventSource(BTC_STREAM_URL)}catch{reconnect();return}
+      arm()
+      stream.onerror=()=>{if(source===stream)reconnect()}
+      stream.onmessage=e=>{
+        if(source!==stream)return
+        let data:LiveFeed
+        try{data=JSON.parse(e.data)}catch{return}
+        if(!Number.isFinite(data?.server_at)||data.server_at<=last)return
+        last=data.server_at
+        delay=500
+        arm()
+        setFrame(data)
+      }
+    }
+    connect()
+    return ()=>{source?.close();source=undefined;clearTimeout(watchdog);clearTimeout(retry)}
+  },[])
+  return frame
+}
+
 function useTrade(){
   const [price,setPrice]=useState<{ts:number;value:number}|null>(null)
   useEffect(()=>{
-    let ws:WebSocket|undefined, retry=0, expire=0, guard=0, stopped=false, id=0
+    let ws:WebSocket|undefined, retry=0, expire=0, guard=0, stopped=false, id=0, raf=0,delay=300
+    let pending:{ts:number;value:number}|undefined
     const start=()=>{
       if(stopped)return
       const socket=ws=new WebSocket('wss://ws-feed.exchange.coinbase.com')
@@ -33,17 +77,18 @@ function useTrade(){
         let m
         try{m=JSON.parse(e.data)}catch{return}
         if(m.product_id!=='BTC-USD')return
-        if(m.type==='heartbeat'){arm();return}
+        if(m.type==='heartbeat'){arm();delay=300;return}
         if(m.type!=='match'||!(m.trade_id>id)||!(Number(m.price)>0)||!(Math.abs(Date.now()-Date.parse(m.time))<5000))return
         id=m.trade_id
-        setPrice({ts:Date.parse(m.time)/1000,value:Number(m.price)})
+        pending={ts:Date.parse(m.time)/1000,value:Number(m.price)}
+        if(!raf)raf=requestAnimationFrame(()=>{raf=0;if(pending&&!stopped)setPrice(pending)})
         clearTimeout(expire)
         expire=window.setTimeout(()=>setPrice(null),5000)
       }
-      socket.onclose=()=>{if(!stopped){setPrice(null);retry=window.setTimeout(start,3000)}}
+      socket.onclose=()=>{if(!stopped){clearTimeout(guard);retry=window.setTimeout(start,delay);delay=Math.min(delay*2,8000)}}
     }
     start()
-    return ()=>{stopped=true;clearTimeout(retry);clearTimeout(expire);clearTimeout(guard);ws?.close()}
+    return ()=>{stopped=true;cancelAnimationFrame(raf);clearTimeout(retry);clearTimeout(expire);clearTimeout(guard);ws?.close()}
   },[])
   return price
 }
@@ -80,7 +125,17 @@ export default function ProThirteen(){
   const view=s?.marketView
   const chart=view?.t===t&&now-view.updated<6?view:undefined
   const direct=quote&&quote.ts>=t&&quote.ts<t+900&&now-quote.ts<5&&quote.ts<=now+2?quote:null
-  const market=chart?.market,price=direct?.value??market?.price,ref=current?.ref??chart?.ref
+  const push=useMarketPush()
+  const streaming=!!push&&Math.abs(now-push.server_at)<2.5
+  const feed=useQuery({queryKey:['btc-live-fallback'],queryFn:fetchLiveFeed,refetchInterval:streaming?false:1000,retry:false})
+  const live=push&&push.server_at>=(feed.data?.server_at??0)?push:feed.data
+  const stamp=live?.spot_trade_at
+  const relay=live?.spot_fresh&&live.spot&&live.spot>0&&stamp!=null&&stamp>=t&&stamp<t+900&&now-stamp<5&&stamp<=now+2?{ts:stamp,value:live.spot}:null
+  const best=relay&&(!direct||relay.ts>direct.ts)?relay:direct
+  const market=chart?.market,price=best?.value??market?.price,ref=current?.ref??chart?.ref
+  const route=!best?'Panel':best===direct?'Directo':live===push?'Flujo servidor':'Respaldo'
+  const eventAt=best?.ts??chart?.updated
+  const precision=(ts?:number)=>ts==null?'—':full(ts)+'.'+String(Math.floor(ts*1000)%1000).padStart(3,'0')
   const diff=price&&ref?price-ref:null
   const ext=ok?s.external:undefined
   const valid=(f?:Feed)=>f?.status==='ok'&&f.end===t+900?f:undefined
@@ -89,14 +144,33 @@ export default function ProThirteen(){
   const block=s?.block&&now-s.block.updated<135?s.block:null
   const forecast=ext?.range
   const [period,change]=useState<'1m'|'5m'|'15m'>('1m')
-  const bars=useQuery({queryKey:['btc-candles',period,'1d'],queryFn:()=>fetchBtcCandles(period,'1d'),refetchInterval:10000,retry:1})
-  const feed=useQuery({queryKey:['btc-live-fallback'],queryFn:fetchLiveFeed,refetchInterval:2000,retry:false})
-  const live=feed.data
-  const target=[live?.market_fresh&&now-(live.market_observed_at??0)<15?live.market:null,live?.kalshi_target].find(x=>x?.ticker.startsWith('KXBTC15M-')&&Date.parse(x.open_time)===t*1000&&Date.parse(x.close_time)===(t+900)*1000&&x.floor_strike>0)
+  const bars=useQuery({queryKey:['btc-candles',period,'1d'],queryFn:()=>fetchBtcCandles(period,'1d'),refetchInterval:5000,retry:1})
+  const confirmed=[live?.market_fresh&&now-(live.market_observed_at??0)<15?live.market:null,live?.kalshi_target].find(x=>x?.ticker.startsWith('KXBTC15M-')&&Date.parse(x.open_time)===t*1000&&Date.parse(x.close_time)===(t+900)*1000&&x.floor_strike>0)
+  // At rollover request the validated strike immediately. The server shares
+  // its cache and rate limits across viewers. Never carry a strike across windows.
+  const opening=useQuery({queryKey:['v13-opening',t],queryFn:fetchBtcMarket,
+    enabled:!confirmed,refetchInterval:!confirmed?2000:false,retry:false})
+  const candidate=opening.data?.market
+  const target=confirmed??(candidate?.ticker.startsWith('KXBTC15M-')&&candidate.floor_strike>0&&
+    Date.parse(candidate.open_time)===t*1000&&Date.parse(candidate.close_time)===(t+900)*1000?candidate:null)
   const strike=target?.floor_strike
   const step=period==='1m'?60:period==='5m'?300:900
   const start=t+900-step*15
-  const candles=(bars.data??[]).filter(b=>b.time>=start&&b.time<=now&&b.low>0&&b.high>=b.low).sort((a,b)=>a.time-b.time)
+  const bucket=best?Math.floor(best.ts/step)*step:undefined
+  const extremes=useRef<{bucket:number;step:number;high:number;low:number}|undefined>(undefined)
+  useEffect(()=>{
+    if(!best||bucket==null)return
+    const old=extremes.current
+    extremes.current=old&&old.bucket===bucket&&old.step===step?
+      {...old,high:Math.max(old.high,best.value),low:Math.min(old.low,best.value)}:
+      {bucket,step,high:best.value,low:best.value}
+  },[best?.ts,best?.value,bucket,step])
+  const prior=extremes.current?.bucket===bucket&&extremes.current?.step===step?extremes.current:undefined
+  const candles=(bars.data??[]).filter(b=>b.time>=start&&b.time<=now&&b.low>0&&b.high>=b.low).sort((a,b)=>a.time-b.time).map(b=>{
+    // Only the active candle changes. Volume comes exclusively from Coinbase.
+    if(!best||b.time!==bucket||b.time+step<=now)return b
+    return {...b,close:best.value,high:Math.max(b.high,best.value,prior?.high??b.high),low:Math.min(b.low,best.value,prior?.low??b.low)}
+  })
   const [cursor,setCursor]=useState<number>()
   const pick=candles.find(b=>b.time===cursor)
   const [focus,select]=useState<string>()
@@ -138,7 +212,7 @@ export default function ProThirteen(){
     </div>
     <div className="trade13">
     <section><div className="pair"><h4>BTC/USD · Coinbase</h4><div>{(['1m','5m','15m'] as const).map(k=><button key={k} aria-pressed={period===k} onClick={()=>{change(k);setCursor(undefined)}}>{k}</button>)}</div></div>
-    <small>Velas y volumen en BTC · Chicago · {bars.isError?'Error de actualización':!candles.length?'Sin velas':now-candles[candles.length-1].time>step+60?'Lectura atrasada':'Última vela '+clock(candles[candles.length-1].time)}</small>
+    <small>Velas · Volumen BTC al {clock(bars.dataUpdatedAt?bars.dataUpdatedAt/1000:undefined)} · Chicago · {bars.isError?'Error de actualización':!candles.length?'Sin velas':now-candles[candles.length-1].time>step+60?'Lectura atrasada':'Última vela '+clock(candles[candles.length-1].time)}</small>
     <div className="plot13"><svg viewBox="0 0 760 414" aria-label="Velas Coinbase en USD" style={{touchAction:'pan-y'}} onPointerMove={e=>{if(e.pointerType==='mouse'){const box=e.currentTarget.getBoundingClientRect();const pos=(e.clientX-box.left)*760/box.width;if(pos<614)paint(start+Math.floor((pos-14)/40)*step)}}}>
       {[28,93,158,223,288,380].map(v=><path key={v} d={'M14 '+v+'H614'} stroke="#263d54"/>)}
       {Array.from({length:6},(_,i)=><g key={i}><path d={'M'+(14+120*i)+' 12v368'} stroke="#20354b"/><text x={14+120*i} y="402" textAnchor={i?'middle':'start'} fill="#cfdeee" fontSize="15">{clock(start+i*3*step)}</text></g>)}
@@ -160,9 +234,9 @@ export default function ProThirteen(){
     {active&&<p>{active[0]} · Distancia del BTC {delta(price,active[1])} · {clock(t)} → {clock(t+900)}</p>}
     </section>
     <aside>
-    {tile('BTC/USD · Coinbase',<>{usd(price)} <small>USD · vs. Kalshi {delta(price,strike)}</small></>,<>{direct?'Directo':'Servidor'} · {full(direct?.ts??chart?.updated)} · Desde apertura {delta(price,ref)} {diff!=null&&ref?pct(diff/ref):''}</>)}
+    {tile('BTC/USD · Coinbase',<>{usd(price)} <small>USD · vs. Kalshi {delta(price,strike)}</small><small>{route} · {precision(eventAt)} · {best?Math.max(0,Math.round(Date.now()-best.ts*1000))+' ms aprox.':'hora de lectura'}</small></>,<>Edad estimada según el reloj del dispositivo · {precision(eventAt)} · Desde apertura {delta(price,ref)} {diff!=null&&ref?pct(diff/ref):''}</>)}
     {tile('SEÑAL V13 · '+clock(t+180),label+(current?.signal!=null?' · '+current.status:''),current?<Details r={current}/>:<>Corte fijo al minuto 3</>,current?.signal==null?'#ffdb84':current.signal?'#44efc0':'#ff788e')}
-    {tile('Objetivo Kalshi',usd(strike),target?.ticker??'Sin objetivo confirmado para estos 15 minutos','#ffce61')}
+    {tile('Objetivo Kalshi',strike?<>{usd(strike)}<small>Confirmado · {precision(!confirmed?opening.dataUpdatedAt/1000:live?.kalshi_target?.ticker===target?.ticker?live?.kalshi_target?.confirmed_at:live?.market_observed_at??undefined)}</small></>:'Esperando confirmación',target?.ticker??'Sin objetivo confirmado para estos 15 minutos','#ffce61')}
     {tile('Precio al corte · '+clock(t+180),usd(current?.price),<>Confianza {pct(confidence)} · {current?.reason??label}</>)}
     {tile('Apertura · '+clock(t),usd(ref),<>Cierre {full(t+900)} · Coinbase</>)}
     {tile('BTC Forecaster · 90 %',forecast?.low&&forecast.high?(range?'':unavailable(forecast)+' · ')+usd(forecast.low)+' – '+usd(forecast.high):'—',<>{range?'Amplitud '+usd(range.high!-range.low!)+' · '+(price==null?'Sin precio':price>range.high!?'Por encima':price<range.low!?'Por debajo':'Dentro del rango'):unavailable(forecast)} · Solo se dibuja si coincide el intervalo.</>,'#52eaff')}
