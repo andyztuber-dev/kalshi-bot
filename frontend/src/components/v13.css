@@ -20,3 +20,4 @@
 .v13 summary{cursor:pointer;padding:6px 0;font-size:14px;font-weight:600}
 .v13 summary::marker{color:#edca7c}
 .v13 details[open]>summary{color:#f7d48c}
+.v13 .forecast13{margin-top:12px;padding:12px;border:1px solid #34516a;border-radius:12px;background:#091b2c;color:#f6d48a;font-variant-numeric:tabular-nums}

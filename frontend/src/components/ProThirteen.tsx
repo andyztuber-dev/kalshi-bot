@@ -7,7 +7,7 @@ type Chart={t:number;ref?:number;updated:number;chart:number[][];market:{price?:
 type Mark={source?:string;terry?:Feed;range?:Feed;selected?:string[];t:number;ref?:number;signal:number|null;p?:number;status:string;reason?:string;
   y:number|null;final?:number;price?:number;ms:number;votes?:Record<string,number>;
   factors?:Record<string,number|null>;deep?:Record<string,number[]>;leader?:string;cvd?:number;oi?:number;big?:number;liq?:number}
-type State={trial?:{early:boolean;seen:number;checks:number;brier:number[]}[];marketView?:Chart;external?:{range?:Feed;terry?:Feed};source?:string|null;proCount?:number|null;server:number;updated:number;n:number|null;venues:number;observed:number;history:Mark[];
+type State={research?:{t:number;updated:number;n:number;up:number;down:number;prob?:number;band?:number[];ref?:number};block?:{updated:number;height:number;ts:number;hash:string;count:number;large:number;largest:number};trial?:{early:boolean;seen:number;checks:number;brier:number[]}[];marketView?:Chart;external?:{range?:Feed;terry?:Feed};source?:string|null;proCount?:number|null;server:number;updated:number;n:number|null;venues:number;observed:number;history:Mark[];
   hits:number;total:number;trades:number;pnl:number;pairs:Record<string,number[]>;hours:Record<string,number[]>}
 const pct=(v?:number)=>v==null?'—':(100*v).toFixed(1)+'%'
 const usd=(v?:number)=>v==null?'—':v.toLocaleString('en-US',{style:'currency',currency:'USD'})
@@ -83,12 +83,19 @@ export default function ProThirteen(){
   const ext=ok?s.external:undefined
   const valid=(f?:Feed)=>f?.status==='ok'&&f.end===t+900?f:undefined
   const range=valid(ext?.range),terry=valid(ext?.terry)
+  const research=s?.research?.t===t&&now-s.research.updated<7?s.research:null
+  const block=s?.block&&now-s.block.updated<135?s.block:null
+  const full=(x?:number)=>x==null?'—':time(x)+':'+String(Math.floor(x)%60).padStart(2,'0')
+  const forecast=ext?.range
   const points=(chart?.chart??[]).filter(([ts])=>ts>=t&&ts<t+900&&(!direct||ts<Math.floor(direct.ts)))
   if(direct)points.push([direct.ts,direct.value])
+  const gaps=points.map(([ts],i)=>[points[i-1]?.[0]??t,ts]).filter(([a,b])=>b-a>5)
+  const [cursor,setCursor]=useState<number|null>(null)
+  const pick=cursor==null?undefined:points.find(([ts])=>Math.abs(ts-cursor)<2)
   const levels:[string,number|undefined,string][]=[['Máx.',range?.high,'#55ecaa'],['Apertura',ref,'#ffdb84'],['Mín.',range?.low,'#ff907f']]
   const values=[...points.map(a=>a[1]),...levels.map(a=>a[1]??0)].filter(v=>v>0)
   const lo=Math.min(...values),hi=Math.max(...values)
-  const y=(p:number)=>160-140*(p-lo)/Math.max(hi-lo,.01)
+  const y=(p:number)=>hi===lo?90:160-140*(p-lo)/Math.max(hi-lo,.01)
   const votes=Object.values(current?.votes??{})
   const confidence=current?.signal==null||current.p==null?undefined:current.signal?current.p:1-current.p
   const hist=s?.history??[]
@@ -108,15 +115,25 @@ export default function ProThirteen(){
     </section>
     <section>
       <div className="pair"><div><small>Coinbase · {direct?'Directo':price?'Servidor':'Esperando precio'}</small><h3>{usd(price)}</h3></div>
-        <b className={diff==null?'':diff>=0?'up':'down'}>{diff!=null&&ref?(diff>=0?'+':'')+usd(diff)+' ('+pct(diff/ref)+')':'—'}</b></div>
-      <svg viewBox="0 0 560 180" role="img" aria-label="BTC/USD y límites vigentes de BTC Forecaster">
+        <b className={diff==null?'':diff>=0?'up':'down'}>{diff!=null&&ref?(diff>=0?'+':'')+usd(diff)+' ('+(100*diff/ref).toFixed(2)+'%'+')':'—'}</b></div>
+      <svg viewBox="0 0 670 180" style={{touchAction:'pan-y'}} onPointerLeave={()=>setCursor(null)} onPointerMove={e=>{const box=e.currentTarget.getBoundingClientRect();setCursor(t+(e.clientX-box.left)*670/box.width*900/560)}} onPointerDown={e=>{const box=e.currentTarget.getBoundingClientRect();setCursor(t+(e.clientX-box.left)*670/box.width*900/560)}} role="img" aria-label="BTC/USD y límites vigentes de BTC Forecaster">
         {range?.high&&range.low&&<rect width="560" y={y(range.high)} height={y(range.low)-y(range.high)} fill="#163951" opacity=".55"/>}
+        {[0,180,450,720,900].map(d=><line key={d} x1={560*d/900} x2={560*d/900} y2="180" stroke="#314963"/>)}
+        {values.length>0&&[hi,(lo+hi)/2,lo].slice(0,hi===lo?1:3).map(p=><text key={p} x="668" textAnchor="end" y={y(p)+5} fontSize="17" fill="#c2d9ed">{usd(p)}</text>)}
+        {gaps.map(([a,b])=><rect key={a} x={560*(a-t)/900} y="0" height="180" width={560*(b-a)/900} fill="#a1adc6" opacity=".18"/>)}
         {levels.map(([k,p,c])=>p?<line key={k} x2="560" y1={y(p)} y2={y(p)} stroke={c} strokeDasharray="7 4" strokeWidth="2"/>:null)}
         <path d={points.map(([ts,p],i)=>(!i||ts-points[i-1][0]>5?'M':'L')+((ts-t)*560/900)+' '+y(p)).join(' ')} fill="none" stroke="#45ccff" strokeWidth="2.5"/>
         {points.slice(-1).map(([ts,p])=><circle key="last" cx={(ts-t)*560/900} cy={y(p)} r="4" fill="#45ccff"/>)}
+        {pick&&<circle cx={(pick[0]-t)*560/900} cy={y(pick[1])} r="6" stroke="white" fill="#0b91c8"/>}
       </svg>
-      <div className="pair">{[0,180,450,900].map(d=><small key={d}>{d===450?time(t+d).slice(-5)+':30':time(t+d).slice(-5)}</small>)}</div>
+      <div style={{position:'relative',width:'83.58%',height:24}}>{[0,180,450,900].map(d=><small key={d} style={{position:'absolute',fontSize:11,left:(d/9)+'%',transform:d?'translateX(-50%)':'none',whiteSpace:'nowrap'}}>{time(t+d).slice(-5)+(d===450?':30':'')}</small>)}</div>
+      <small>{pick?full(pick[0])+' · '+usd(pick[1]):'Toca la curva para ver hora y precio'}{gaps.length?' · Gris = sin lecturas':''}</small>
       <div className="pair">{levels.map(([k,p,c])=><small key={k} style={{color:c}}>{k} {usd(p)}</small>)}</div>
+      <div className="forecast13"><b>BTC Forecaster · 90 %</b>　{range?'Vence en '+mm(Math.ceil(range.end-now)):unavailable(forecast)}
+        <p>Chicago · {full(forecast?.start)} → {full(forecast?.end)}</p>
+        <small>Última lectura válida {full(forecast?.received)} {forecast?.error?' · '+forecast.error:''}</small>
+        {range&&price!=null&&<p>{price>range.high!?'Por encima del rango':price<range.low!?'Por debajo del rango':'Dentro del rango'} · Amplitud {usd(range.high!-range.low!)}</p>}
+      </div>
       <details><summary>Bolsas {ok?s.venues:'—'}/6　 Motores {votes.length||'—'}/9　 A favor {votes.length&&current?.signal!=null?votes.filter(p=>Number(p>=.5)===current.signal).length+'/'+votes.length:'—'}</summary>
         {market&&<p>{Object.entries(market.live).map(([k,v])=>k+(v.ok?' ✓':' —')).join(' · ')}</p>}
         {current?<Details r={current}/>:<p>Los votos se fijan al minuto 3.</p>}
@@ -124,6 +141,18 @@ export default function ProThirteen(){
       {market&&<details><summary>Flujo, liquidez y derivados</summary><p>CVD {market.cvd?.toFixed(3)} BTC · Libro {market.book?.toFixed(3)} · Grandes operaciones {market.big?.toFixed(3)} BTC · Liquidaciones {market.liq?.toFixed(3)} BTC</p>
         <p>Bybit · Interés abierto {market.oi??'—'} · Financiación {market.rate==null?'—':(100*market.rate).toFixed(5)+'%'}</p>
         <p>Liquidez por zona · {market.heat.join(' / ')}</p></details>}
+    </section>
+    <section><h4>Análisis experimental · Sin voto</h4>
+      <details open><summary>Hawkes · {research?'↑ '+research.up.toFixed(3)+' / ↓ '+research.down.toFixed(3)+' eventos/s':'Esperando 60 s continuos'}</summary>
+        <p>Intensidades de movimientos de precio por segundo en Coinbase. Últimos {research?.n??0} s · decaimiento 8 s · excitación 0,45. Parámetros fijos, sin calibrar.</p></details>
+      <details open><summary>Monte Carlo · {research?.band?'P(cierre sobre apertura) '+pct(research.prob):'Esperando datos'}</summary>
+        {research?.band&&<b>{usd(research.band[0])} – {usd(research.band[1])}</b>}
+        <p>Intervalo central del 90 % · 10 000 simulaciones hasta {time(t+900).slice(-5)}. Volatilidad reciente y rendimiento logarítmico medio supuesto de cero. Actualización {full(research?.updated)}.</p></details>
+      <details open><summary>Bitcoin · {block?'Bloque '+block.height:'Sin bloque reciente verificado'}</summary>
+        {block&&<><b>{block.large} de {block.count} con salidas ≥ 100 BTC · Mayor {block.largest.toFixed(3)} BTC</b>
+        <p>Bloque {full(block.ts)} · Consulta {full(block.updated)} · Chicago</p>
+        <a style={{color:'#6bdcff'}} href={'https://mempool.space/block/'+block.hash} target="_blank" rel="noreferrer">Ver bloque ↗</a></>}
+        <p>Muestra de hasta 24 transacciones confirmadas por bloque observado, excluida la recompensa. Incluye cambio y no identifica propietarios ni dirección de mercado.</p></details>
     </section>
     <section><h4>Inteligencia externa</h4><small>Solo referencia · Sin voto en V13</small>
       <details><summary>BTC Forecaster　{range?usd(range.low)+' – '+usd(range.high):unavailable(ext?.range)} {range?.error?'· Última válida':''}</summary>

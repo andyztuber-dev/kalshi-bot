@@ -12,6 +12,7 @@ from . import ROOT
 
 router=APIRouter(prefix='/api/pro-v13')
 task=None
+research_task=None
 
 
 async def supervise():
@@ -43,12 +44,19 @@ async def supervise():
 @router.on_event('startup')
 async def start_v13():
     global task
+    global research_task
+    from .v13_research import research
+    if research_task is None or research_task.done():
+        research_task=asyncio.create_task(research())
     if task is None or task.done():
         task=asyncio.create_task(supervise())
 
 
 @router.on_event('shutdown')
 async def stop_v13():
+    if research_task:
+        research_task.cancel()
+        await asyncio.gather(research_task,return_exceptions=True)
     if task:
         task.cancel()
         await asyncio.gather(task,return_exceptions=True)
@@ -78,6 +86,8 @@ def status(response:Response):
             data['marketView']={k:chart[k] for k in ('chart','market','ref','t','updated')}
     except (OSError,ValueError,KeyError,TypeError):
         pass
+    from . import v13_research
+    data.update(research=v13_research.model,block=v13_research.chain)
     return dict(server=now,**data)
 
 
