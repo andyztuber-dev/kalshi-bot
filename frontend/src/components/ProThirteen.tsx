@@ -1,12 +1,13 @@
 import {useEffect,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {Activity,Clock3} from 'lucide-react'
-import ProView from './ProView'
+import './v13.css'
+type Feed={status:string;received?:number;end:number;start?:number;low?:number;high?:number;signal?:number|null;at?:number;chance?:number;error?:string;early?:boolean}
+type Chart={t:number;ref?:number;updated:number;chart:number[][];market:{price?:number;rate?:number;oi?:number;heat:number[];cvd:number;book:number;liq:number;big:number;live:Record<string,{ok:boolean}>}}
 
-type Mark={selected?:string[];t:number;ref?:number;signal:number|null;p?:number;status:string;reason?:string;
+type Mark={source?:string;terry?:Feed;range?:Feed;selected?:string[];t:number;ref?:number;signal:number|null;p?:number;status:string;reason?:string;
   y:number|null;final?:number;price?:number;ms:number;votes?:Record<string,number>;
   factors?:Record<string,number|null>;deep?:Record<string,number[]>;leader?:string;cvd?:number;oi?:number;big?:number;liq?:number}
-type State={source?:string|null;proCount?:number|null;server:number;updated:number;n:number|null;venues:number;observed:number;history:Mark[];
+type State={trial?:{early:boolean;seen:number;checks:number;brier:number[]}[];marketView?:Chart;external?:{range?:Feed;terry?:Feed};source?:string|null;proCount?:number|null;server:number;updated:number;n:number|null;venues:number;observed:number;history:Mark[];
   hits:number;total:number;trades:number;pnl:number;pairs:Record<string,number[]>;hours:Record<string,number[]>}
 const pct=(v?:number)=>v==null?'—':(100*v).toFixed(1)+'%'
 const usd=(v?:number)=>v==null?'—':v.toLocaleString('en-US',{style:'currency',currency:'USD'})
@@ -15,8 +16,8 @@ const mm=(s:number)=>[Math.floor(s/60),Math.floor(s%60)].map(x=>String(x).padSta
 const direction=(r:Mark)=>r.signal==null?r.status:r.signal?'SUBE':'BAJA'
 const names:Record<string,string>={lead:'Adelanto entre bolsas',absorb:'Absorción',cascade:'Liquidaciones en cadena',regime:'Régimen',ofi:'OFI',depth:'Profundidad',fleeting:'Órdenes fugaces',refill:'Reposición',oi:'Cambio de interés abierto',kalman:'Kalman',markov:'Markov bayesiano',entropy:'Entropía'}
 const flex={display:'flex',flexWrap:'wrap' as const,gap:14,alignItems:'center'}
-function Live(){
-  const [price,setPrice]=useState<number|null>(null)
+function useTrade(){
+  const [price,setPrice]=useState<{ts:number;value:number}|null>(null)
   useEffect(()=>{
     let ws:WebSocket|undefined, retry=0, expire=0, guard=0, stopped=false, id=0
     const start=()=>{
@@ -33,7 +34,7 @@ function Live(){
         if(m.type==='heartbeat'){arm();return}
         if(m.type!=='match'||!(m.trade_id>id)||!(Number(m.price)>0)||!(Math.abs(Date.now()-Date.parse(m.time))<5000))return
         id=m.trade_id
-        setPrice(Number(m.price))
+        setPrice({ts:Date.parse(m.time)/1000,value:Number(m.price)})
         clearTimeout(expire)
         expire=window.setTimeout(()=>setPrice(null),5000)
       }
@@ -42,10 +43,13 @@ function Live(){
     start()
     return ()=>{stopped=true;clearTimeout(retry);clearTimeout(expire);clearTimeout(guard);ws?.close()}
   },[])
-  return <b>Coinbase directo · {usd(price??undefined)}</b>
+  return price
 }
 function Details({r}:{r:Mark}){
   return <div style={{display:'grid',gap:8,padding:'10px 0'}}>
+    <span>Modelo · {r.source??'—'}</span>
+    {r.terry&&<span>TerryCalls · {r.terry.signal?'SUBE':'BAJA'} {pct(r.terry.chance)} · {r.terry.early?'antes del corte':'posterior al corte'} · recibido {time(r.terry.received!)}</span>}
+    {r.range&&<span>BTC Forecaster · {usd(r.range.low)} – {usd(r.range.high)} · {r.range.early?'antes del corte':'posterior al corte'}</span>}
     <span>Apertura {usd(r.ref)} · Lectura {usd(r.price)} · Cierre {usd(r.final)} · Registro +{r.ms} ms</span>
     <span>{r.reason||r.status} · P(sube) {pct(r.p)}</span>
     {r.votes&&<><div style={flex}>{Object.entries(r.votes).map(([k,p])=><span key={k}>{k.toUpperCase()} {pct(p)}</span>)}</div>
@@ -55,7 +59,7 @@ function Details({r}:{r:Mark}){
       <small>Líder {r.leader??'—'} · Libro profundo {Object.entries(r.deep??{}).map(([k,v])=>k+' '+v[0]+' niveles').join(', ')||'sin cobertura'}. Las órdenes fugaces y reposiciones son indicios, no prueban manipulación ni órdenes ocultas.</small></>}
   </div>
 }
-function Signal(){
+export default function ProThirteen(){
   const [tick,setTick]=useState(Date.now)
   useEffect(()=>{const timer=setInterval(()=>setTick(Date.now()),250);return ()=>clearInterval(timer)},[])
   const q=useQuery({queryKey:['pro-v13'],queryFn:async():Promise<State>=>{
@@ -70,34 +74,82 @@ function Signal(){
   const ok=s&&!q.isError&&now-s.updated<12
   const current=ok?s.history.find(r=>r.t===t):undefined
   const label=!ok?'CONECTANDO':current?direction(current):wait>0?'EN ESPERA':wait> -2?'EVALUANDO':'SIN CAPTURA'
-  return <>
-    <div className="pro-heading"><div><span className="pro-eyebrow"><Activity size={14}/> BTC/USD · GLOBAL INTELLIGENCE</span><h1>PRO V13 · 3 minutos</h1></div><span className={'pro-status '+(ok?'ready':'')}><i/>{ok?'Datos actualizados':'Conectando'}</span></div>
-    <section className="pro-card" style={{display:'grid',gap:10}}>
-      <div style={flex}><Live/><span>Chicago · Inicio {time(t)}</span><b style={{color:'#74e8ea'}}>Corte {time(t+180)}</b><span>Cierre {time(t+900)}</span></div>
-      <span>Bolsas {ok?s.venues:'—'}/6 · Observación {ok?mm(s.observed):'—'} / 15:00 · V13 {ok?s.n??'—':'—'}/120 cierres propios</span>
-      <span>{ok && s.source==='V13'?'Modelo propio V13':('PRO 3 · '+(ok?s.proCount??'—':'—')+' cierres compatibles · '+(ok && s.source==='PRO 3'?'Modelo inicial activo':'Pendiente de validación'))}</span>
-      <small>Predicción fija al minuto 3 para el cierre frente a la apertura. Media desde 65%, fuerte desde 80%, excepcional desde 90%. Se puede abstener por calidad o desacuerdo.</small>
+  const quote=useTrade()
+  const view=s?.marketView
+  const chart=view?.t===t&&now-view.updated<6?view:undefined
+  const direct=quote&&quote.ts>=t&&quote.ts<t+900&&now-quote.ts<5&&quote.ts<=now+2?quote:null
+  const market=chart?.market,price=direct?.value??market?.price,ref=current?.ref??chart?.ref
+  const diff=price&&ref?price-ref:null
+  const ext=ok?s.external:undefined
+  const valid=(f?:Feed)=>f?.status==='ok'&&f.end===t+900?f:undefined
+  const range=valid(ext?.range),terry=valid(ext?.terry)
+  const points=(chart?.chart??[]).filter(([ts])=>ts>=t&&ts<t+900&&(!direct||ts<Math.floor(direct.ts)))
+  if(direct)points.push([direct.ts,direct.value])
+  const levels:[string,number|undefined,string][]=[['Máx.',range?.high,'#55ecaa'],['Apertura',ref,'#ffdb84'],['Mín.',range?.low,'#ff907f']]
+  const values=[...points.map(a=>a[1]),...levels.map(a=>a[1]??0)].filter(v=>v>0)
+  const lo=Math.min(...values),hi=Math.max(...values)
+  const y=(p:number)=>160-140*(p-lo)/Math.max(hi-lo,.01)
+  const votes=Object.values(current?.votes??{})
+  const confidence=current?.signal==null||current.p==null?undefined:current.signal?current.p:1-current.p
+  const hist=s?.history??[]
+  const unavailable=(f?:Feed)=>!f?'Esperando datos':f.status==='key'?'Requiere clave':f.end<=now?'Vencida':f.error||'Otra ventana'
+  const info=(f?:Feed)=>f?<p>Última lectura {f.received?time(f.received):'—'} · {f.error?'Reintento · '+f.error:'Chicago'}</p>:null
+  return <main className="v13"><div>
+    <header><h1>Ⅴ　PRO V13</h1><small>GLOBAL INTELLIGENCE</small></header>
+    <div className="pair"><b>₿　BTC / USD · 15 min</b><small>Chicago · {ok?'En línea':'Conectando'}</small></div>
+    <section className={'hero '+(current?.signal==null?'':current.signal?'up':'down')}>
+      <div><small>PREDICCIÓN FIJA · MINUTO 3</small>
+        <h2>{current?.signal==null?'':current.signal?'↗ ':'↘ '}{label}</h2>
+        <b>{confidence!=null?current?.status+' · '+pct(confidence):wait>0?'Corte en '+mm(Math.ceil(wait)):current?.reason}</b>
+        {confidence!=null&&<progress value={confidence} max={1}/>}
+        <p>Corte {time(t+180).slice(-5)} · Cierre {time(t+900).slice(-5)}</p>
+      </div>
+      <div className="ring" style={{background:'conic-gradient(#f6d48a '+(t+900-now)/9+'%,#2e4056 0)'}}><div>{mm(Math.ceil(t+900-now))}<small>al cierre</small></div></div>
     </section>
-    <section className="pro-hero pro-card" aria-label="Señal V13">
-      <div className="pro-period"><small>V13 · 15 MIN</small><b>{time(t)} – {time(t+900)}</b><span>{wait>0?'Corte en '+mm(Math.ceil(wait)):'Corte +03:00'}</span></div>
-      <div className="pro-main-signal"><span style={{fontSize:'clamp(18px,3vw,36px)',overflowWrap:'anywhere'}} className={current?.signal==null?'':current.signal?'pro-up':'pro-down'}>{label}</span><small>{current?.reason??(current?.signal!=null?current.status:'Sin señal emitida')}</small></div>
-      <div className="pro-estimates"><div><small>SUBE</small><strong className="pro-up">{pct(current?.p)}</strong></div><div><small>BAJA O IGUAL</small><strong className="pro-down">{current?.p==null?'—':pct(1-current.p)}</strong></div></div>
-      <div className="pro-clock"><small><Clock3 size={14}/> CIERRE</small><strong>{mm(Math.ceil(t+900-now))}</strong></div>
-    </section>
-    {s&&<section className="pro-card" style={{display:'grid',gap:12}}>
-      {current&&<details><summary>Detalle del corte · V13</summary><Details r={current}/></details>}
-      <details><summary>Historial V13 · {s.hits}/{s.total} aciertos · últimos 96 cortes</summary>
-        {s.history.map(r=><details style={{padding:8}} key={r.t}><summary>{time(r.t)} · {direction(r)} · {r.signal==null?'Sin voto':r.y==null?'Pendiente':r.y===r.signal?'Acierto':'Error'}</summary><Details r={r}/></details>)}
+    <section>
+      <div className="pair"><div><small>Coinbase · {direct?'Directo':price?'Servidor':'Esperando precio'}</small><h3>{usd(price)}</h3></div>
+        <b className={diff==null?'':diff>=0?'up':'down'}>{diff!=null&&ref?(diff>=0?'+':'')+usd(diff)+' ('+pct(diff/ref)+')':'—'}</b></div>
+      <svg viewBox="0 0 560 180" role="img" aria-label="BTC/USD y límites vigentes de BTC Forecaster">
+        {range?.high&&range.low&&<rect width="560" y={y(range.high)} height={y(range.low)-y(range.high)} fill="#163951" opacity=".55"/>}
+        {levels.map(([k,p,c])=>p?<line key={k} x2="560" y1={y(p)} y2={y(p)} stroke={c} strokeDasharray="7 4" strokeWidth="2"/>:null)}
+        <path d={points.map(([ts,p],i)=>(!i||ts-points[i-1][0]>5?'M':'L')+((ts-t)*560/900)+' '+y(p)).join(' ')} fill="none" stroke="#45ccff" strokeWidth="2.5"/>
+        {points.slice(-1).map(([ts,p])=><circle key="last" cx={(ts-t)*560/900} cy={y(p)} r="4" fill="#45ccff"/>)}
+      </svg>
+      <div className="pair">{[0,180,450,900].map(d=><small key={d}>{d===450?time(t+d).slice(-5)+':30':time(t+d).slice(-5)}</small>)}</div>
+      <div className="pair">{levels.map(([k,p,c])=><small key={k} style={{color:c}}>{k} {usd(p)}</small>)}</div>
+      <details><summary>Bolsas {ok?s.venues:'—'}/6　 Motores {votes.length||'—'}/9　 A favor {votes.length&&current?.signal!=null?votes.filter(p=>Number(p>=.5)===current.signal).length+'/'+votes.length:'—'}</summary>
+        {market&&<p>{Object.entries(market.live).map(([k,v])=>k+(v.ok?' ✓':' —')).join(' · ')}</p>}
+        {current?<Details r={current}/>:<p>Los votos se fijan al minuto 3.</p>}
       </details>
+      {market&&<details><summary>Flujo, liquidez y derivados</summary><p>CVD {market.cvd?.toFixed(3)} BTC · Libro {market.book?.toFixed(3)} · Grandes operaciones {market.big?.toFixed(3)} BTC · Liquidaciones {market.liq?.toFixed(3)} BTC</p>
+        <p>Bybit · Interés abierto {market.oi??'—'} · Financiación {market.rate==null?'—':(100*market.rate).toFixed(5)+'%'}</p>
+        <p>Liquidez por zona · {market.heat.join(' / ')}</p></details>}
+    </section>
+    <section><h4>Inteligencia externa</h4><small>Solo referencia · Sin voto en V13</small>
+      <details><summary>BTC Forecaster　{range?usd(range.low)+' – '+usd(range.high):unavailable(ext?.range)} {range?.error?'· Última válida':''}</summary>
+        <p>Rango estimado del 90 % · Solo se dibuja si coincide con la ventana actual. No indica dirección.</p>{info(ext?.range)}</details>
+      <details><summary>TerryCalls　{!terry?unavailable(ext?.terry):terry.signal==null?'Sin señal':(terry.signal?'↗ SUBE ':'↘ BAJA ')+pct(terry.chance)} {terry?.error?'· Última válida':''}</summary>
+        <p>Polymarket · Confianza al emitir la señal {terry?.at?time(terry.at):'—'}. Puede usar otra referencia de cierre.</p>{info(ext?.terry)}</details>
+      <details><summary>Comparar con V13 · últimos 96 cortes</summary>
+        {[true,false].map(early=>{
+          const rows=hist.filter(r=>r.terry?.early===early&&r.signal!=null&&r.y!=null)
+          const bands=hist.filter(r=>r.range?.early===early&&r.final!=null)
+          return <p key={String(early)}>{early?'Recibidas antes del minuto 3':'Recibidas desde el minuto 3'} · Aciertos frente a Coinbase · TerryCalls {rows.filter(r=>r.terry?.signal===r.y).length}/{rows.length} · V13 {rows.filter(r=>r.signal===r.y).length}/{rows.length} · Dentro del rango {bands.filter(r=>r.final!>=r.range!.low!&&r.final!<=r.range!.high!).length}/{bands.length}</p>
+        })}
+        <h4>Prueba de combinación · sin voto</h4>
+        {s?.trial?.map(a=><p key={String(a.early)}>{a.early?'Antes del corte':'Seguimiento posterior'} · {a.checks?'Brier V13 '+a.brier[0].toFixed(3)+' · combinado '+a.brier[1].toFixed(3)+' · '+a.checks+' casos':'Aprendizaje '+a.seen+'/20 · evaluación desde el caso 21'}</p>)}
+        <small>Simulación cronológica sobre los últimos 96 cortes con probabilidades disponibles. Menor Brier indica menor error. El seguimiento posterior dispone de más tiempo de observación.</small><br/>
+        <small>Primera lectura válida por fuente desde la activación. 0/0 significa sin muestra.</small>
+      </details>
+    </section>
+    {s&&<section><h4>Historial V13</h4><small>{s.hits}/{s.total} aciertos acumulados · Hora del corte</small>
+      {hist.slice(0,3).map(r=><details key={r.t}><summary>{time(r.t+180)}　{direction(r)}　{r.signal==null?'':r.status+' · '+(r.y==null?'Pendiente':r.signal===r.y?'Acierto':'Fallo')}</summary><Details r={r}/></details>)}
+      <details><summary>Ver últimos {hist.length} cortes</summary>{hist.map(r=><details key={r.t}><summary>{time(r.t+180)} · {direction(r)} · {r.signal==null?'Sin voto':r.y==null?'Pendiente':r.signal===r.y?'Acierto':'Fallo'}</summary><Details r={r}/></details>)}</details>
+      <details><summary>Aprendizaje · {s.source??'Preparando'} · {s.n??'—'}/120 propios</summary><p>Observación {mm(s.observed)} · PRO 3 {s.proCount??'—'} compatibles. Media desde 65 %, fuerte desde 80 %, excepcional desde 90 %. Puede abstenerse.</p></details>
       <details><summary>Comparación · PRO 3 y V12 · resultados por hora</summary>
         {Object.entries(s.pairs).map(([k,[n,a,b]])=><p key={k}>{k==='pro'?'PRO 3 · 70/20/10':'V12 · 02:49'} · {n} cierres comunes · V13 {a} aciertos · referencia {b}</p>)}
         <div style={flex}>{Object.entries(s.hours).map(([h,[a,n]])=><span key={h}>{h} h · {a}/{n} · {pct(a/n)}</span>)}</div>
         <p>Simulación BTC · {s.trades} entradas · {s.trades?usd(s.pnl):'—'} acumulados. Exposición de 100 USD por señal, larga o corta hasta el cierre, con una operación de mercado observada en los 5 s posteriores. Sin comisiones ni deslizamiento. No representa resultados de Kalshi.</p>
       </details>
-    </section>}
-    <h2>PRO original · referencia independiente</h2>
-  </>
-}
-export default function ProThirteen({onDelay}:{onDelay:(m:number)=>void}){
-  return <ProView timed initialDelay={3} onDelay={onDelay} intro={<Signal/>}/>
+    </section>}<footer>Análisis experimental · Sin órdenes</footer></div></main>
 }

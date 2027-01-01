@@ -65,6 +65,19 @@ def status(response:Response):
             data=dict(offline=True)
     except (OSError,ValueError,KeyError):
         data=dict(offline=True)
+    from . import lab, v13_reference
+    data['external']={k:lab.external.get(k) for k in ('range','terry')}
+    try:
+        v13_reference.attach(data.get('history'))
+        data['trial']=v13_reference.evaluate(data.get('history',[]))
+    except Exception:
+        logging.exception('V13 comparison unavailable')
+    try:
+        chart=json.loads((ROOT/'pro-v12.json').read_text())
+        if chart['t']==int(now//900)*900 and 0<=now-chart['updated']<6:
+            data['marketView']={k:chart[k] for k in ('chart','market','ref','t','updated')}
+    except (OSError,ValueError,KeyError,TypeError):
+        pass
     return dict(server=now,**data)
 
 
