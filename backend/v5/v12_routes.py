@@ -115,6 +115,76 @@ def history(response:Response,offset:int=0):
             logging.exception('V12 opening comparison')
     return rows
 
+# Read-only official outcomes. Never infer a result from spot or YES prices.
+_close_lock = asyncio.Lock()
+_close_cache = {}
+_close_retry = 0
+_close_error = False
+
+
+def _closed_markets(markets, end):
+    import math
+    from datetime import datetime
+
+    def usd(value):
+        try:
+            n = float(value)
+            return n if math.isfinite(n) and n > 0 else None
+        except (TypeError, ValueError):
+            return None
+
+    rows = {}
+    for m in markets:
+        try:
+            if not m['ticker'].startswith('KXBTC15M-'):
+                continue
+            close = int(datetime.fromisoformat(m['close_time'].replace('Z','+00:00')).timestamp())
+            if close % 900 or not end-5400 < close <= end:
+                continue
+            result = m.get('result')
+            if m.get('status') not in ('finalized','settled') or result not in ('yes','no'):
+                result = None
+            rows[close] = dict(close=close, ticker=m['ticker'], result=result,
+                               target=usd(m.get('floor_strike')), price=usd(m.get('expiration_value')))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+    return rows
+
+
+@router.get('/kalshi-closes')
+async def kalshi_closes():
+    import httpx
+    global _close_retry, _close_error
+    end = int(time.time()) // 900 * 900
+    times = range(end-4500, end+1, 900)
+    async with _close_lock:
+        if time.monotonic() >= _close_retry or end not in _close_cache:
+            _close_cache.setdefault(end, {'close':end})
+            _close_error = True
+            async with httpx.AsyncClient(timeout=3) as client:
+                for host in ('api.elections.kalshi.com','external-api-read.kalshi.com'):
+                    try:
+                        res = await client.get(f'https://{host}/trade-api/v2/markets',
+                            params={'series_ticker':'KXBTC15M','max_close_ts':end+1,'limit':12})
+                        res.raise_for_status()
+                        rows = _closed_markets(res.json()['markets'],end)
+                        if not rows:
+                            continue
+                        for ts, row in rows.items():
+                            if row.get('result') or not _close_cache.get(ts,{}).get('result'):
+                                _close_cache[ts] = row
+                        _close_error = False
+                        break
+                    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                        continue
+            for ts in list(_close_cache):
+                if ts not in times:
+                    del _close_cache[ts]
+            complete = all(_close_cache.get(ts,{}).get('result') for ts in times)
+            _close_retry = time.monotonic() + (120 if complete else 5)
+        return dict(unavailable=_close_error, rows=[_close_cache.get(ts,{'close':ts}) for ts in times])
+
+
 # Export the independent panel routes together without changing either prefix.
 from .v13_routes import router as v13_router
 v12_router = router
