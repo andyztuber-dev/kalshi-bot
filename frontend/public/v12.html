@@ -43,6 +43,11 @@ aside{grid-template-columns:minmax(0,1fr);margin:0}
 #quickCuts small{color:#b9cce1;font-size:11px}
 #quickCuts .up{color:#48efbc}#quickCuts .down{color:#ff8994}
 @media(max-width:370px){#quickCuts button{padding:6px 4px}#quickCuts strong{font-size:12px}}
+#kalshiSix{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:clamp(2px,1vw,10px);margin-top:9px}
+#kalshiSix button{background:#101e30;border:1px solid #2a415a;border-radius:9px;padding:6px 0;text-align:center;font-weight:700;font-size:clamp(9px,2.4vw,13px)}
+#kalshiSix button:hover,#kalshiSix button:focus-visible{border-color:#61d9ff}
+#kalshiSix small{color:#c3d2e5;font-size:clamp(10px,2.6vw,14px)}
+#kalshiSix b{display:block;font-size:clamp(25px,5vw,36px);line-height:1.1}
 </style>
 <main><header><button data-go="about"><b>Ⅴ │ V12</b>　<small>GLOBAL INTELLIGENCE</small></button><small>EXPERIMENTAL</small></header>
 <div id="notice" role="status">Conectando…</div>
@@ -66,6 +71,8 @@ aside{grid-template-columns:minmax(0,1fr);margin:0}
 <button class="card" id="match">COINCIDENCIA<strong id="score">Esperando</strong><small id="same"></small></button>
 <section id="quickCuts" aria-label="Cuatro señales de cierre · Chicago"></section>
 </aside></div>
+<section class="card"><div class="pair"><b>Kalshi · Últimos 6 cierres</b><small>15 min · Chicago</small></div>
+<div id="kalshiSix"></div></section>
 <div class="dual">
 <button class="card violet" id="fCard">BTC FORECASTER · 90 %<strong id="fBand">—</strong><small id="fNote"></small></button>
 <button class="card blue" id="bCard">RANGO V13 · 90 % · CADA SEGUNDO<strong id="bBand">—</strong><small id="bNote"></small></button>
@@ -430,5 +437,37 @@ if(typeof window!=='undefined'&&typeof WebSocket!=='undefined'){
  window.addEventListener('pageshow',e=>{if(e.persisted)resume()})
  window.addEventListener('online',resume)
  resume()
+}
+let closeRows=[],lastEnd=0,nextPoll=0,polling=false,unavailable=false
+function drawCloses(){
+ const end=Math.floor((Date.now()/1000+offset)/900)*900
+ let pending=false
+ for(let i=0;i<6;i++){
+   const ts=end-(5-i)*900
+   const r=closeRows.find(x=>x.close===ts)
+   const label=r?.result==='yes'?'SUBE':r?.result==='no'?'BAJA':''
+   if(!label)pending=true
+   const btn=$('kc'+i)
+   const state=label||(unavailable?'Sin datos':'Pend.')
+   const html='<small>'+date(ts)+'</small><b class="'+(!label?'soft':label==='SUBE'?'up':'down')+'">'+(!label?'·':label==='SUBE'?'↗':'↘')+'</b>'+state
+   if(btn.innerHTML!==html)btn.innerHTML=html
+   btn.onclick=()=>show('Kalshi · '+state,date(ts-900,true)+' → '+clockAt(ts)+' · Chicago\nObjetivo '+money(r?.target)+' · Cierre '+money(r?.price)+'\nDiferencia '+cashDiff(r?.price,r?.target)+'\n'+(r?.ticker||'')+(!label?'\nResultado oficial sin confirmar.':''))
+ }
+ if(!polling&&(end!==lastEnd||Date.now()>=nextPoll)){
+   lastEnd=end;polling=true
+   fetch(api+'kalshi-closes',{cache:'no-store',signal:AbortSignal.timeout(9000)})
+    .then(res=>res.json()).then(v=>{
+      if(!Array.isArray(v.rows))throw Error()
+      closeRows=v.rows;unavailable=v.unavailable
+    }).catch(()=>{unavailable=true}).finally(()=>{
+      polling=false;nextPoll=Date.now()+(pending||unavailable?6000:120000);drawCloses()
+    })
+ }
+}
+if(typeof window!=='undefined'){
+ for(let i=0;i<6;i++){
+   const btn=document.createElement('button');btn.id='kc'+i;$('kalshiSix').append(btn)
+ }
+ drawCloses();setInterval(drawCloses,1000)
 }
 </script></html>
