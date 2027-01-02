@@ -35,6 +35,14 @@ aside{grid-template-columns:minmax(0,1fr);margin:0}
 #pick{padding:7px 0;min-height:34px}#rows button{padding-inline:8px}
 @media(max-width:960px){.desk{grid-template-columns:minmax(0,1fr)}aside{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:740px){aside,.dual{grid-template-columns:minmax(0,1fr)}.card{padding:10px}#windowF,#contract{font-size:clamp(16px,5.1vw,23px)}}
+#quickCuts{display:grid;grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+#quickCuts button{display:grid;gap:2px;text-align:left;background:#101d30;border:1px solid #31465f;border-radius:10px;padding:7px 9px;font-size:12px;font-variant-numeric:tabular-nums}
+#quickCuts button:hover,#quickCuts button:focus-visible{border-color:#63ceef}
+#quickCuts b{display:flex;justify-content:space-between;color:#ffda8b;font-size:13px}
+#quickCuts strong{font-size:14px}
+#quickCuts small{color:#b9cce1;font-size:11px}
+#quickCuts .up{color:#48efbc}#quickCuts .down{color:#ff8994}
+@media(max-width:370px){#quickCuts button{padding:6px 4px}#quickCuts strong{font-size:12px}}
 </style>
 <main><header><button data-go="about"><b>Ⅴ │ V12</b>　<small>GLOBAL INTELLIGENCE</small></button><small>EXPERIMENTAL</small></header>
 <div id="notice" role="status">Conectando…</div>
@@ -56,6 +64,7 @@ aside{grid-template-columns:minmax(0,1fr);margin:0}
 <button class="card gold" id="strike">Objetivo Kalshi<strong id="strikeValue">—</strong><small id="distance"></small></button>
 <div class="card pair"><button data-go="price">Apertura Coinbase<strong id="opening">—</strong></button><button id="clock" data-go="time"><span><b id="timer">—</b><small>al cierre</small></span></button></div>
 <button class="card" id="match">COINCIDENCIA<strong id="score">Esperando</strong><small id="same"></small></button>
+<section id="quickCuts" aria-label="Cuatro señales de cierre · Chicago"></section>
 </aside></div>
 <div class="dual">
 <button class="card violet" id="fCard">BTC FORECASTER · 90 %<strong id="fBand">—</strong><small id="fNote"></small></button>
@@ -138,6 +147,9 @@ for(const d of cuts){
  const b=document.createElement('button');b.id='r'+d;b.className='line'
  b.onclick=()=>{const r=data?.marks[d];if(r)inspect(r,d);else show('Corte +'+mm(d),b.textContent+'\nCierres usados '+(data?.counts[d]??'—')+' · mínimo 120')}
  $('rows').append(b)
+ const tile=document.createElement('button')
+ tile.id='cut'+d;tile.onclick=b.onclick
+ $('quickCuts').append(tile)
 }
 // Public BTC-USD display only. Never write to the forecast snapshot.
 let socket,retry=500,reconnect,watchdog,queued=false,lastTrade=null,visibleQuote=null
@@ -365,15 +377,26 @@ function paintMarket(){
    graph(Date.now()/1000+offset,t,ref,s.price,s.ts)
  }
 }
+let recentCuts=null,statsWindow=0,statsRetry=0
+async function recentResults(t){
+ if(statsWindow===t||Date.now()<statsRetry)return
+ statsWindow=t;statsRetry=Date.now()+15000
+ try{
+   const rows=await getJSON('pro-v12/history?offset=0')
+   if(!Array.isArray(rows))throw Error()
+   if(statsWindow===t)recentCuts=rows.filter(r=>r.signal!=null&&r.final!=null&&r.ref!=null)
+ }catch{if(statsWindow===t){statsWindow=0;recentCuts=null}}
+}
 function render(){
  const now=Date.now()/1000+offset
  if(!data||performance.now()-stamp>5000||now>=data.t+900){
  data=null;visibleQuote=null;$('feed').textContent='';$('notice').textContent='Esperando datos actualizados'
  for(const id of ['price','delta','live','timer','motors','venues','flow','opening','contract','strikeValue','distance','nextCut','score','same','bBand','bNote','barTime','pick','windowF','receipt','fNote','fBand'])$(id).textContent='—'
  $('clock').style.background='';$('plot').replaceChildren();$('levels').replaceChildren();levels=[];lastDraw=0
- cuts.forEach(d=>$('r'+d).textContent=mm(d)+' · Sin conexión');return
+ cuts.forEach(d=>$('cut'+d).textContent=$('r'+d).textContent=mm(d)+' · Sin conexión');return
  }
  const {market:s,t,ref,raw,marks}=data
+ if(typeof window!=="undefined")recentResults(t)
  const left=Math.ceil(t+900-now)
  $('timer').textContent=mm(left);$('clock').style.background='conic-gradient(#eac16e '+left/9+'%,#252c39 0)'
  $('notice').textContent=!ref?'Esperando apertura verificada':!marketView().price?'Precio desactualizado':s.venues<3?'Cobertura insuficiente':''
@@ -383,6 +406,13 @@ function render(){
  for(const d of cuts){
  const r=marks[d],wait=Math.ceil(t+d-now)
  $('r'+d).innerHTML='<b>'+mm(d)+'</b>'+(r?.signal!=null?'<b class="'+(r.signal?'up':'down')+'">'+side(r.signal)+'</b><span class="pill '+(r.status==='Media'?'mid':'')+'">'+r.status+'</span><b>'+pct(Math.max(r.p,1-r.p))+'</b>':'<span style="flex:3">'+(r?.status??(wait>0?'En '+mm(wait):wait>=-2?'Evaluando…':'Sin captura'))+' ›</span>')
+ const a=recentCuts?.filter(x=>x.d===d),wins=a?.filter(x=>outcome(x)==='Acierto').length
+ const label=r?.signal!=null?side(r.signal)+' · '+pct(Math.max(r.p,1-r.p)):r?.status??(wait>0?'En '+mm(wait):wait>=-2?'Evaluando…':'Sin captura')
+ const tile=$('cut'+d)
+ tile.innerHTML='<b>+'+mm(d)+'<span>'+clockAt(t+d)+'</span></b><strong class="'+(r?.signal==null?'soft':r.signal?'up':'down')+'"></strong><span></span><small>'+(a?'Recientes · '+wins+' ✓ / '+(a.length-wins)+' ✕':'Historial —')+'</small>'
+ tile.children[1].textContent=label
+ tile.children[2].textContent=(r?.signal!=null?r.status+' · ':'')+(r?.market?.price?money(r.market.price):'Precio pendiente')
+
  }
 }
 async function refresh(){
